@@ -1,3 +1,9 @@
+## [1.4.11](https://github.com/zextras/carbonio-user-management/compare/v1.4.10...v1.4.11) (2026-11-30)
+
+### Bug Fixes
+
+* [CO-4921] render the service-discover hcl from a packaged template ([#219](https://github.com/zextras/carbonio-user-management/issues/219)) ([5ee6549](https://github.com/zextras/carbonio-user-management/commit/5ee6549714034cc6ce10991d0546de4b6ed63c75))
+
 ## [1.4.10](https://github.com/zextras/carbonio-user-management/compare/v1.4.9...v1.4.10) (2026-11-30)
 
 ## [1.4.9](https://github.com/zextras/carbonio-user-management/compare/v1.4.8...v1.4.9) (2026-11-17)
