@@ -35,8 +35,8 @@ Keys are written without the `networking-config.` prefix.
 
 | Key | Default | Description |
 | --- | ------- | ----------- |
-| `carbonio.mailbox.internal.host` | `127.78.0.5` |  |
-| `carbonio.mailbox.internal.port` | `20001` |  |
+| `carbonio.mailbox.internal.host` | `127.78.0.5` | Host of the carbonio-mailbox-internal-api upstream (sidecar) |
+| `carbonio.mailbox.internal.port` | `20001` | Port of the carbonio-mailbox-internal-api upstream (sidecar) |
 | `carbonio.service-discover.host` | `127.0.0.1` | Host of the local Consul agent |
 | `carbonio.service-discover.port` | `8500` | HTTP port of the local Consul agent |
 | `carbonio.service.host` | `127.78.0.5` | Address the HTTP server of the service binds to |
@@ -48,8 +48,8 @@ Overridable by Consul KV
 
 | Key | Default | If not set | Description |
 | --- | ------- | ---------- | ----------- |
-| `carbonio-user-management/cache/userinfo-ttl` | `43200` |  |  |
-| `carbonio-user-management/cache/usermyself-ttl` | *(not set)* | Uses remaining token validity time |  |
+| `carbonio-user-management/cache/userinfo-ttl` | `43200` |  | Time to live of the cached user information, in seconds; 0 disables the cache |
+| `carbonio-user-management/cache/usermyself-ttl` | *(not set)* | Remaining validity of the token | Max time to live of the cached current-user information, in seconds, capped by the remaining validity of the token; 0 or a negative value disables the cache |
 | `carbonio-user-management/server/idle-timeout` | *(not set)* | Quarkus default: 30 minutes | Idle HTTP connection timeout, in seconds |
 | `carbonio-user-management/server/max-connections` | *(not set)* | Quarkus default: no limit | Max concurrent HTTP connections accepted by the server |
 | `carbonio-user-management/server/max-threads` | *(not set)* | Quarkus default: max(8 x CPUs, 200) | Max threads of the Quarkus worker pool that runs blocking HTTP endpoints and GraphQL; service-specific pools are not affected |
