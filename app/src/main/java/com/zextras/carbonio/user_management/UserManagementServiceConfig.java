@@ -13,17 +13,27 @@ public final class UserManagementServiceConfig {
   public static final class NetworkingConfig {
     private NetworkingConfig() {}
 
-    @ConfigKey public static final String MAILBOX_INTERNAL_HOST = "carbonio.mailbox.internal.host";
-    @ConfigKey public static final String MAILBOX_INTERNAL_PORT = "carbonio.mailbox.internal.port";
+    @ConfigKey(description = "Host of the carbonio-mailbox-internal-api upstream (sidecar)")
+    public static final String MAILBOX_INTERNAL_HOST = "carbonio.mailbox.internal.host";
+
+    @ConfigKey(description = "Port of the carbonio-mailbox-internal-api upstream (sidecar)")
+    public static final String MAILBOX_INTERNAL_PORT = "carbonio.mailbox.internal.port";
   }
 
   public static final class ApplicationConfig {
     private ApplicationConfig() {}
 
-    @ConfigKey(ifNotPresent = "Uses remaining token validity time")
+    @ConfigKey(
+        description =
+            "Max time to live of the cached current-user information, in seconds, capped by the"
+                + " remaining validity of the token; 0 or a negative value disables the cache",
+        ifNotPresent = "Remaining validity of the token")
     public static final String CACHE_USERMYSELF_TTL = "cache.usermyself-ttl";
 
-    @ConfigKey public static final String CACHE_USERINFO_TTL = "cache.userinfo-ttl";
+    @ConfigKey(
+        description =
+            "Time to live of the cached user information, in seconds; 0 disables the cache")
+    public static final String CACHE_USERINFO_TTL = "cache.userinfo-ttl";
   }
 
   public static final String AUTH_TOKEN_KEY = "ZM_AUTH_TOKEN";
