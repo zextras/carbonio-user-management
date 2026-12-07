@@ -1,3 +1,9 @@
+## [1.4.12](https://github.com/zextras/carbonio-user-management/compare/v1.4.11...v1.4.12) (2026-12-07)
+
+### Bug Fixes
+
+* [CO-4972] adopt the config.properties rules of carbonio-quarkus-extensions and merge setup-configs.md into configs.md ([#221](https://github.com/zextras/carbonio-user-management/issues/221)) ([ac554bd](https://github.com/zextras/carbonio-user-management/commit/ac554bd28b0d1c9756ba3695cd3b6454c778020e))
+
 ## [1.4.11](https://github.com/zextras/carbonio-user-management/compare/v1.4.10...v1.4.11) (2026-11-30)
 
 ### Bug Fixes
