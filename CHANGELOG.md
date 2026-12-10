@@ -1,3 +1,5 @@
+## [1.4.13](https://github.com/zextras/carbonio-user-management/compare/v1.4.12...v1.4.13) (2026-12-10)
+
 ## [1.4.12](https://github.com/zextras/carbonio-user-management/compare/v1.4.11...v1.4.12) (2026-12-07)
 
 ### Bug Fixes
