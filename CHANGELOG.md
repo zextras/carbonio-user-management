@@ -1,3 +1,9 @@
+## [1.4.15](https://github.com/zextras/carbonio-user-management/compare/v1.4.14...v1.4.15) (2026-12-15)
+
+### Bug Fixes
+
+* **deps:** update all minor updates ([#192](https://github.com/zextras/carbonio-user-management/issues/192)) ([524957e](https://github.com/zextras/carbonio-user-management/commit/524957eb3c74d16bba1f45ba4f38f8f45add6fce))
+
 ## [1.4.14](https://github.com/zextras/carbonio-user-management/compare/v1.4.13...v1.4.14) (2026-12-10)
 
 ## [1.4.13](https://github.com/zextras/carbonio-user-management/compare/v1.4.12...v1.4.13) (2026-12-10)
