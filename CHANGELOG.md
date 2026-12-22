@@ -1,3 +1,5 @@
+## [1.4.19](https://github.com/zextras/carbonio-user-management/compare/v1.4.18...v1.4.19) (2026-12-22)
+
 ## [1.4.18](https://github.com/zextras/carbonio-user-management/compare/v1.4.17...v1.4.18) (2026-12-22)
 
 ## [1.4.17](https://github.com/zextras/carbonio-user-management/compare/v1.4.16...v1.4.17) (2026-12-20)
