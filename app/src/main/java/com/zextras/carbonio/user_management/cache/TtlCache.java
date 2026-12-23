@@ -34,6 +34,10 @@ public final class TtlCache<K, V> {
     return cache.get(key, loader);
   }
 
+  public void invalidate(K key) {
+    cache.invalidate(key);
+  }
+
   public void put(K key, V value) {
     if (settings.enabled()) {
       cache.put(key, value);

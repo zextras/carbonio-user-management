@@ -19,6 +19,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,9 +38,10 @@ class AuthTokenVerifierTest {
   private InMemoryDirectoryServer server;
   private AuthTokenVerifier verifier;
   private CountingLdap counting;
+  private final AtomicLong nanos = new AtomicLong();
 
   private Optional<AuthTokenVerifier.VerifiedToken> verify(String token) {
-    return verifier.verify(token, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES);
+    return verifier.verify(token, false);
   }
 
   @BeforeEach
@@ -63,13 +66,16 @@ class AuthTokenVerifierTest {
         "zimbraAuthTokens: 12345|" + (NOW + 3_600_000) + "|carbonio",
         "zimbraAuthTokenValidityValue: 2");
     counting = new CountingLdap(server.getConnectionPool(1));
+    buildVerifier(900);
+  }
+
+  private void buildVerifier(long ttlSeconds) {
     LdapDirectory directory = new LdapDirectory(counting.ldap(), BASE);
-    Ticker ticker = Ticker.systemTicker();
+    Ticker ticker = () -> nanos.get();
     CachedDirectory cached =
-        new CachedDirectory(directory, TestCacheSettings.of(900, ticker), ticker);
+        new CachedDirectory(directory, TestCacheSettings.of(ttlSeconds, ticker), ticker);
     verifier =
-        new AuthTokenVerifier(
-            cached, directory, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
+        new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
   }
 
   @AfterEach
@@ -216,6 +222,146 @@ class AuthTokenVerifierTest {
 
     assertThat(verify("x_" + "a".repeat(40) + "_00")).isEmpty();
     assertThat(counting.reads("cn=config,cn=zimbra")).isZero();
+  }
+
+  private long accountReads() {
+    return counting.reads("zimbraId=" + ACCOUNT_ID);
+  }
+
+  private Map<String, String> claimsWith(String tokenId, String validityValue) {
+    Map<String, String> claims = claims();
+    claims.put("tid", tokenId);
+    claims.put("vv", validityValue);
+    return claims;
+  }
+
+  private void register(String tokenId) throws Exception {
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(
+            ModificationType.ADD,
+            "zimbraAuthTokens",
+            tokenId + "|" + (NOW + 3_600_000) + "|carbonio"));
+  }
+
+  private void setValidityValue(String value) throws Exception {
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.REPLACE, "zimbraAuthTokenValidityValue", value));
+  }
+
+  @Test
+  void readsTheAccountOnceForTwoRegisteredTokensOfTheSameUser() throws Exception {
+    register("67890");
+
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    assertThat(verify(token("0", KEY_HEX, claimsWith("67890", "2")))).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void reloadsOnceForATokenRegisteredAfterTheAccountWasCached() throws Exception {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    counting.reset();
+    register("67890");
+    String late = token("0", KEY_HEX, claimsWith("67890", "2"));
+
+    assertThat(verify(late)).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+    assertThat(verify(late)).isPresent();
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void reloadsOnEveryCallForATokenRegisteredNowhere() {
+    String unknown = token("0", KEY_HEX, claimsWith("54321", "2"));
+
+    assertThat(verify(unknown)).isEmpty();
+    assertThat(accountReads()).isEqualTo(2);
+    assertThat(verify(unknown)).isEmpty();
+    assertThat(accountReads()).isEqualTo(3);
+  }
+
+  @Test
+  void invalidatesTheCachedAccountWhenTheReloadFindsNone() throws Exception {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    server.delete("uid=user," + BASE);
+
+    assertThat(verify(token("0", KEY_HEX, claimsWith("54321", "2")))).isEmpty();
+    assertThat(verify(token("0", KEY_HEX, claims()))).isEmpty();
+  }
+
+  @Test
+  void reloadsOnceForAHigherValidityValueAndAcceptsWhenLdapHasIt() throws Exception {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    counting.reset();
+    setValidityValue("3");
+    String higher = token("0", KEY_HEX, claimsWith("12345", "3"));
+
+    assertThat(verify(higher)).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+    assertThat(verify(higher)).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void doesNotReloadAgainForTheSameHigherValueButDoesForAnEvenHigherOne() throws Exception {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    counting.reset();
+    String higher = token("0", KEY_HEX, claimsWith("12345", "3"));
+
+    assertThat(verify(higher)).isEmpty();
+    assertThat(accountReads()).isEqualTo(1);
+    assertThat(verify(higher)).isEmpty();
+    assertThat(accountReads()).isEqualTo(1);
+
+    setValidityValue("4");
+    assertThat(verify(token("0", KEY_HEX, claimsWith("12345", "4")))).isPresent();
+    assertThat(accountReads()).isEqualTo(2);
+  }
+
+  @Test
+  void rejectsWithoutReloadWhenTheAccountValueIsHigherThanTheToken() {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    counting.reset();
+
+    assertThat(verify(token("0", KEY_HEX, claimsWith("12345", "1")))).isEmpty();
+    assertThat(accountReads()).isZero();
+  }
+
+  @Test
+  void bypassCacheReloadsTheAccountAndRefreshesTheCache() throws Exception {
+    String token = token("0", KEY_HEX, claims());
+    assertThat(verify(token)).isPresent();
+    counting.reset();
+
+    assertThat(verifier.verify(token, true)).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+    assertThat(verify(token)).isPresent();
+    assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void readsTheAccountOnEveryCallWhenTheCacheIsDisabled() {
+    buildVerifier(0);
+
+    verify(token("0", KEY_HEX, claims()));
+    verify(token("0", KEY_HEX, claims()));
+
+    assertThat(accountReads()).isEqualTo(2);
+  }
+
+  @Test
+  void rereadsTheAccountAfterTheTtl() {
+    verify(token("0", KEY_HEX, claims()));
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(899));
+    verify(token("0", KEY_HEX, claims()));
+    assertThat(accountReads()).isEqualTo(1);
+
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(2));
+    verify(token("0", KEY_HEX, claims()));
+    assertThat(accountReads()).isEqualTo(2);
   }
 
   private static Map<String, String> claims() {

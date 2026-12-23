@@ -137,7 +137,7 @@ class LdapUserDirectoryTest {
         ldap,
         cached,
         new AccountResolver(cached),
-        new AuthTokenVerifier(cached, ldap, Clock.systemUTC()),
+        new AuthTokenVerifier(cached, Clock.systemUTC()),
         Clock.systemUTC());
   }
 

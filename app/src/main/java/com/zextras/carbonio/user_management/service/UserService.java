@@ -72,7 +72,7 @@ public class UserService {
     }
 
     // Coalesce concurrent lookups for the same token
-    Optional<UserMyself> result = coalesce(inflightMyself, token, () -> loadUserMyself(token));
+    Optional<UserMyself> result = coalesce(inflightMyself, token, () -> loadUserMyself(token, bypassCache));
     result.ifPresent(this::safeWarmUserInfoCache);
     return result;
   }
@@ -104,8 +104,8 @@ public class UserService {
     cacheInfo(userInfo);
   }
 
-  private Optional<UserMyself> loadUserMyself(String token) {
-    Optional<AuthenticatedUser> authenticated = directory.byToken(token);
+  private Optional<UserMyself> loadUserMyself(String token, boolean bypassCache) {
+    Optional<AuthenticatedUser> authenticated = directory.byToken(token, bypassCache);
     if (authenticated.isEmpty()) {
       logger.debug("GetUserMyself: token rejected");
       return Optional.empty();

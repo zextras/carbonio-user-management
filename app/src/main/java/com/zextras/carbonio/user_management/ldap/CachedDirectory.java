@@ -22,6 +22,7 @@ public class CachedDirectory {
   private final TtlCache<String, Optional<Entry>> domainsById;
   private final TtlCache<String, Optional<Entry>> servers;
   private final TtlCache<String, Entry> config;
+  private final TtlCache<String, SessionAccount> sessionAccounts;
 
   @Inject
   public CachedDirectory(LdapDirectory directory, CacheSettings settings, Ticker ticker) {
@@ -32,6 +33,7 @@ public class CachedDirectory {
     this.domainsById = new TtlCache<>(settings, ticker);
     this.servers = new TtlCache<>(settings, ticker);
     this.config = new TtlCache<>(settings, ticker);
+    this.sessionAccounts = new TtlCache<>(settings, ticker);
   }
 
   public Optional<Entry> cosById(String id) {
@@ -64,6 +66,32 @@ public class CachedDirectory {
     config.put(CONFIG_KEY, fresh);
     return fresh;
   }
+
+  public Optional<SessionAccount> sessionAccount(String id) {
+    return Optional.ofNullable(
+        sessionAccounts.get(
+            id,
+            key ->
+                directory
+                    .accountById(key, LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES)
+                    .map(entry -> new SessionAccount(entry, null))
+                    .orElse(null)));
+  }
+
+  public Optional<SessionAccount> reloadSessionAccount(String id, Integer reloadedForValidityValue) {
+    Optional<SessionAccount> fresh =
+        directory
+            .accountById(id, LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES)
+            .map(entry -> new SessionAccount(entry, reloadedForValidityValue));
+    if (fresh.isPresent()) {
+      sessionAccounts.put(id, fresh.get());
+    } else {
+      sessionAccounts.invalidate(id);
+    }
+    return fresh;
+  }
+
+  public record SessionAccount(Entry entry, Integer highestValidityReloadedFor) {}
 
   public String fixupAddress(String email) {
     String address = email.trim();

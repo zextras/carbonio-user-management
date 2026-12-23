@@ -63,6 +63,8 @@ public class LdapDirectory {
           UserMapper.SETTING_ATTRIBUTES);
   public static final List<String> ACCOUNT_TOKEN_ATTRIBUTES =
       List.of(ZimbraAttributes.AUTH_TOKENS, ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
+  public static final List<String> ACCOUNT_SESSION_ATTRIBUTES =
+      concat(ACCOUNT_MYSELF_ATTRIBUTES, ACCOUNT_TOKEN_ATTRIBUTES);
   static final List<String> COS_ATTRIBUTES =
       concat(
           List.of(ZimbraAttributes.ID, ZimbraAttributes.PREF_LOCALE, ZimbraAttributes.LOCALE),

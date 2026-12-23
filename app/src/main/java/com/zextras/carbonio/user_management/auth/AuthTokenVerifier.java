@@ -3,7 +3,7 @@ package com.zextras.carbonio.user_management.auth;
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
-import com.zextras.carbonio.user_management.ldap.LdapDirectory;
+import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
@@ -12,10 +12,8 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Stream;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
@@ -29,18 +27,15 @@ public class AuthTokenVerifier {
   private static final String HMAC_ALGORITHM = "HmacSHA1";
 
   private final CachedDirectory cachedDirectory;
-  private final LdapDirectory directory;
   private final Clock clock;
 
   @Inject
-  public AuthTokenVerifier(
-      CachedDirectory cachedDirectory, LdapDirectory directory, Clock clock) {
+  public AuthTokenVerifier(CachedDirectory cachedDirectory, Clock clock) {
     this.cachedDirectory = cachedDirectory;
-    this.directory = directory;
     this.clock = clock;
   }
 
-  public Optional<VerifiedToken> verify(String encoded, List<String> accountAttributes) {
+  public Optional<VerifiedToken> verify(String encoded, boolean bypassCache) {
     Entry config = cachedDirectory.config();
     if (!knowsKeyVersion(encoded, config)) {
       config = cachedDirectory.reloadConfig();
@@ -57,25 +52,27 @@ public class AuthTokenVerifier {
       logger.debug("Auth token expired");
       return Optional.empty();
     }
-    Optional<Entry> account =
-        directory.accountById(
-            token.accountId(),
-            Stream.concat(
-                    accountAttributes.stream(), LdapDirectory.ACCOUNT_TOKEN_ATTRIBUTES.stream())
-                .distinct()
-                .toList());
+    Optional<SessionAccount> account =
+        bypassCache
+            ? cachedDirectory.reloadSessionAccount(token.accountId(), null)
+            : cachedDirectory.sessionAccount(token.accountId());
     if (account.isEmpty()) {
       return Optional.empty();
     }
-    if (token.isZimbraUser() && !isRegistered(account.get(), token.tokenId())) {
-      logger.debug("Auth token not registered on account {}", token.accountId());
-      return Optional.empty();
+    if (token.isZimbraUser() && !isRegistered(account.get().entry(), token.tokenId())) {
+      account = cachedDirectory.reloadSessionAccount(token.accountId(), null);
+      if (account.isEmpty() || !isRegistered(account.get().entry(), token.tokenId())) {
+        logger.debug("Auth token not registered on account {}", token.accountId());
+        return Optional.empty();
+      }
     }
-    if (!validityValueMatches(config, account.get(), token.validityValue())) {
+    account = checkValidityValue(config, token, account.get());
+    if (account.isEmpty()) {
       logger.debug("Auth token validity value mismatch on account {}", token.accountId());
       return Optional.empty();
     }
-    return Optional.of(new VerifiedToken(account.get(), token.expiresAt(), token.anyAdmin()));
+    return Optional.of(
+        new VerifiedToken(account.get().entry(), token.expiresAt(), token.anyAdmin()));
   }
 
   private static boolean knowsKeyVersion(String encoded, Entry config) {
@@ -167,19 +164,34 @@ public class AuthTokenVerifier {
     return false;
   }
 
-  private static boolean validityValueMatches(Entry config, Entry account, int tokenValue) {
+  private Optional<SessionAccount> checkValidityValue(
+      Entry config, AuthTokenClaims token, SessionAccount account) {
     String enabled = config.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE_ENABLED);
     if ("FALSE".equalsIgnoreCase(enabled)) {
-      return true;
+      return Optional.of(account);
     }
-    String accountValue = account.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
-    int expected;
+    int tokenValue = token.validityValue();
+    int accountValue = validityValue(account.entry());
+    if (accountValue == tokenValue) {
+      return Optional.of(account);
+    }
+    Integer highestReloadedFor = account.highestValidityReloadedFor();
+    if (accountValue > tokenValue
+        || (highestReloadedFor != null && highestReloadedFor >= tokenValue)) {
+      return Optional.empty();
+    }
+    return cachedDirectory
+        .reloadSessionAccount(token.accountId(), tokenValue)
+        .filter(reloaded -> validityValue(reloaded.entry()) == tokenValue);
+  }
+
+  private static int validityValue(Entry account) {
+    String value = account.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
     try {
-      expected = accountValue == null ? -1 : Integer.parseInt(accountValue);
+      return value == null ? -1 : Integer.parseInt(value);
     } catch (NumberFormatException e) {
-      expected = -1;
+      return -1;
     }
-    return expected == tokenValue;
   }
 
   public record VerifiedToken(Entry account, long expiresAt, boolean anyAdmin) {}
