@@ -11,24 +11,35 @@ import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.Ticker;
 import java.time.Duration;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 public final class AddressIndexedCache<V> {
 
-  private record Cached<V>(V value, Set<String> addresses, AtomicBoolean indexed) {}
+  private static final class Cached<V> {
+    private final String id;
+    private final V value;
+    private final String[] addresses;
+
+    private Cached(String id, V value, String[] addresses) {
+      this.id = id;
+      this.value = value;
+      this.addresses = addresses;
+    }
+  }
 
   private final Cache<String, Cached<V>> cache;
-  private final ConcurrentHashMap<String, String> addressToId = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, Cached<V>> index = new ConcurrentHashMap<>();
   private final Function<V, Collection<String>> addressesOf;
+  private final CacheSettings settings;
 
   public AddressIndexedCache(
       CacheSettings settings, Ticker ticker, Function<V, Collection<String>> addressesOf) {
+    this.settings = settings;
     this.addressesOf = addressesOf;
     this.cache =
         Caffeine.newBuilder()
@@ -40,11 +51,9 @@ public final class AddressIndexedCache<V> {
                     (k, v) -> Duration.ofSeconds(settings.ttlSeconds())))
             .removalListener(
                 (String key, Cached<V> value, RemovalCause cause) -> {
-                  if (key != null && value != null) {
-                    for (String address : value.addresses()) {
-                      if (!holdsAddress(key, address)) {
-                        addressToId.remove(address, key);
-                      }
+                  if (value != null) {
+                    for (String address : value.addresses) {
+                      index.remove(address, value);
                     }
                   }
                 })
@@ -52,57 +61,50 @@ public final class AddressIndexedCache<V> {
   }
 
   public Optional<V> getById(String id) {
-    return Optional.ofNullable(cache.getIfPresent(id)).map(Cached::value);
+    return Optional.ofNullable(cache.getIfPresent(id)).map(cached -> cached.value);
   }
 
   public Optional<V> getByAddress(String address) {
-    String key = lower(address);
-    String id = addressToId.get(key);
-    if (id == null) {
+    Cached<V> indexed = index.get(lower(address));
+    if (indexed == null || cache.getIfPresent(indexed.id) != indexed) {
       return Optional.empty();
     }
-    return Optional.ofNullable(cache.getIfPresent(id))
-        .filter(cached -> cached.addresses().contains(key))
-        .map(Cached::value);
+    return Optional.of(indexed.value);
   }
 
   public V get(String id, Function<String, V> loader) {
-    Cached<V> cached = cache.get(id, k -> wrap(loader.apply(k)));
-    if (cached == null) {
-      return null;
+    if (!settings.enabled()) {
+      return loader.apply(id);
     }
-    index(id, cached);
-    return cached.value();
+    Cached<V> cached = cache.get(id, k -> indexed(k, loader.apply(k)));
+    return cached == null ? null : cached.value;
   }
 
   public void put(String id, V value) {
-    Cached<V> cached = wrap(value);
-    cache.put(id, cached);
-    index(id, cached);
+    if (settings.enabled()) {
+      cache.asMap().compute(id, (k, previous) -> indexed(k, value));
+    }
   }
 
   public void invalidate(String id) {
     cache.invalidate(id);
   }
 
-  private Cached<V> wrap(V value) {
+  int indexSize() {
+    return index.size();
+  }
+
+  private Cached<V> indexed(String id, V value) {
     if (value == null) {
       return null;
     }
-    Set<String> addresses = new HashSet<>();
-    addressesOf.apply(value).forEach(address -> addresses.add(lower(address)));
-    return new Cached<>(value, Set.copyOf(addresses), new AtomicBoolean());
-  }
-
-  private void index(String id, Cached<V> cached) {
-    if (cached.indexed().compareAndSet(false, true)) {
-      cached.addresses().forEach(address -> addressToId.put(address, id));
+    Set<String> lowered = new LinkedHashSet<>();
+    addressesOf.apply(value).forEach(address -> lowered.add(lower(address)));
+    Cached<V> cached = new Cached<>(id, value, lowered.toArray(String[]::new));
+    for (String address : cached.addresses) {
+      index.put(address, cached);
     }
-  }
-
-  private boolean holdsAddress(String id, String address) {
-    Cached<V> current = cache.policy().getIfPresentQuietly(id);
-    return current != null && current.addresses().contains(address);
+    return cached;
   }
 
   private static String lower(String address) {

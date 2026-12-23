@@ -6,7 +6,14 @@ package com.zextras.carbonio.user_management.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -32,6 +39,7 @@ class AddressIndexedCacheTest {
     assertThat(cache.getByAddress("a@X.com")).contains(account);
     assertThat(cache.getByAddress("ALIAS@x.com")).contains(account);
     assertThat(cache.getByAddress("other@x.com")).isEmpty();
+    assertThat(cache.indexSize()).isEqualTo(2);
   }
 
   @Test
@@ -43,6 +51,7 @@ class AddressIndexedCacheTest {
     assertThat(cache.getByAddress("a@x.com")).contains(loaded);
     assertThat(cache.get("id-2", id -> null)).isNull();
     assertThat(cache.getById("id-2")).isEmpty();
+    assertThat(cache.indexSize()).isEqualTo(1);
   }
 
   @Test
@@ -54,6 +63,7 @@ class AddressIndexedCacheTest {
 
     assertThat(cache.getById("id-1")).isEmpty();
     assertThat(cache.getByAddress("a@x.com")).isEmpty();
+    assertThat(cache.indexSize()).isZero();
   }
 
   @Test
@@ -67,6 +77,7 @@ class AddressIndexedCacheTest {
     assertThat(cache.getByAddress("old@x.com")).isEmpty();
     assertThat(cache.getByAddress("a@x.com")).contains(replacement);
     assertThat(cache.getByAddress("new@x.com")).contains(replacement);
+    assertThat(cache.indexSize()).isEqualTo(2);
   }
 
   @Test
@@ -96,5 +107,66 @@ class AddressIndexedCacheTest {
       present += byId ? 1 : 0;
     }
     assertThat(present).isLessThanOrEqualTo(2);
+    assertThat(cache.indexSize()).isEqualTo((int) present);
+  }
+
+  @Test
+  void concurrentPutsLoadsAndInvalidationsLeaveNoOrphanIndexKeys() throws Exception {
+    int threads = 8;
+    int keys = 2;
+    ExecutorService executor = Executors.newFixedThreadPool(threads);
+    try {
+      for (int round = 0; round < 3_000; round++) {
+        AddressIndexedCache<Account> cache = cache(1000);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> tasks = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+          Random random = new Random(round * 31L + t);
+          tasks.add(
+              executor.submit(
+                  () -> {
+                    start.await();
+                    for (int i = 0; i < 6; i++) {
+                      String id = "id-" + random.nextInt(keys);
+                      switch (random.nextInt(3)) {
+                        case 0 -> cache.put(id, accountFor(id, random.nextInt(3)));
+                        case 1 -> cache.invalidate(id);
+                        default -> cache.get(id, k -> accountFor(k, random.nextInt(3)));
+                      }
+                    }
+                    return null;
+                  }));
+        }
+        start.countDown();
+        for (Future<?> task : tasks) {
+          task.get(60, TimeUnit.SECONDS);
+        }
+        assertIndexMatchesTheEntries(cache, keys);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  private static void assertIndexMatchesTheEntries(AddressIndexedCache<Account> cache, int keys) {
+    int expected = 0;
+    for (int k = 0; k < keys; k++) {
+      Optional<Account> held = cache.getById("id-" + k);
+      if (held.isPresent()) {
+        expected += held.get().addresses().size();
+        for (String address : held.get().addresses()) {
+          assertThat(cache.getByAddress(address)).isEqualTo(held);
+        }
+      }
+    }
+    assertThat(cache.indexSize()).isEqualTo(expected);
+  }
+
+  private static Account accountFor(String id, int variant) {
+    List<String> addresses = new ArrayList<>();
+    for (int i = 0; i <= variant; i++) {
+      addresses.add(id + "-" + i + "@x.com");
+    }
+    return new Account(id, addresses);
   }
 }
