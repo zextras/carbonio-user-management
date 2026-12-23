@@ -18,6 +18,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -385,13 +386,79 @@ class CachedDirectoryTest {
     assertThat(slow.reads.get()).isEqualTo(1);
   }
 
+  private final class FailingFirstConfigRead extends LdapDirectory {
+    final AtomicInteger reads = new AtomicInteger();
+    final CountDownLatch release = new CountDownLatch(1);
+    private final Supplier<Throwable> failure;
+
+    FailingFirstConfigRead(Supplier<Throwable> failure) {
+      super(counting.ldap(), BASE);
+      this.failure = failure;
+    }
+
+    @Override
+    public Entry config() {
+      if (reads.incrementAndGet() == 1) {
+        try {
+          release.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        throw sneaky(failure.get());
+      }
+      return super.config();
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T extends Throwable> RuntimeException sneaky(Throwable throwable) throws T {
+    throw (T) throwable;
+  }
+
+  private void assertAFailedFirstReadDoesNotJamTheSingleFlight(Throwable failure)
+      throws Exception {
+    FailingFirstConfigRead failing = new FailingFirstConfigRead(() -> failure);
+    CachedDirectory directory = cacheOver(failing);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<Entry> leader = executor.submit(directory::config);
+      while (failing.reads.get() < 1) {
+        Thread.sleep(5);
+      }
+      Future<Entry> waiter = executor.submit(directory::config);
+      Thread.sleep(300);
+      failing.release.countDown();
+
+      assertThatThrownBy(() -> leader.get(5, TimeUnit.SECONDS)).hasCause(failure);
+      assertThatThrownBy(() -> waiter.get(5, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(failure instanceof RuntimeException ? failure.getClass() : DirectoryException.class);
+
+      assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
+      assertThat(failing.reads.get()).isEqualTo(2);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
   @Test
-  void aFailedConfigReadReachesEveryWaiterAndTheNextCallReadsAgain() throws Exception {
+  void aRuntimeFailureOfTheFirstConfigReadReachesTheWaiterAndTheNextCallReadsAgain()
+      throws Exception {
+    assertAFailedFirstReadDoesNotJamTheSingleFlight(new DirectoryException("ldap down", null));
+  }
+
+  @Test
+  void anErrorInTheFirstConfigReadReachesTheWaiterAndTheNextCallReadsAgain() throws Exception {
+    assertAFailedFirstReadDoesNotJamTheSingleFlight(new StackOverflowError("boom"));
+  }
+
+  @Test
+  void aFailedConfigReadWithTheServerDownFailsEveryCallAndNothingIsCached() {
     server.shutDown(true);
     CachedDirectory directory = cacheOver(new LdapDirectory(counting.ldap(), BASE));
 
     assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);
     assertThatThrownBy(() -> directory.reloadConfig(directory.now()))
         .isInstanceOf(DirectoryException.class);
+    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(2);
   }
 }

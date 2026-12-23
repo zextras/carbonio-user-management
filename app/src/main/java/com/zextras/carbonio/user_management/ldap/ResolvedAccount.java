@@ -6,8 +6,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 public record ResolvedAccount(
-    Entry account,
-    String name,
+    CompactAccount account,
     Optional<Entry> domain,
     Optional<Entry> cos,
     Supplier<Entry> configSource) {
@@ -17,12 +16,15 @@ public record ResolvedAccount(
   }
 
   public String id() {
-    return account.getAttributeValue(ZimbraAttributes.ID);
+    return account.id();
+  }
+
+  public String name() {
+    return account.name();
   }
 
   public String domainName() {
-    int at = name.lastIndexOf('@');
-    return at < 0 ? null : name.substring(at + 1);
+    return account.domainName();
   }
 
   public Optional<String> domainId() {
@@ -30,7 +32,7 @@ public record ResolvedAccount(
   }
 
   public String cosId() {
-    String explicit = account.getAttributeValue(ZimbraAttributes.COS_ID);
+    String explicit = account.cosId();
     if (explicit != null) {
       return explicit;
     }
@@ -38,22 +40,17 @@ public record ResolvedAccount(
   }
 
   public boolean isExternalVirtual() {
-    return isTrue(account, ZimbraAttributes.IS_EXTERNAL_VIRTUAL_ACCOUNT);
+    return account.externalVirtual();
   }
 
   public boolean isGlobalAdmin() {
-    return isTrue(account, ZimbraAttributes.IS_ADMIN_ACCOUNT);
+    return account.globalAdmin();
   }
 
-  public String accountOrCos(String attribute) {
-    String own = account.getAttributeValue(attribute);
+  public String accountOrCos(String own, String attribute) {
     if (own != null) {
       return own;
     }
     return cos.map(c -> c.getAttributeValue(attribute)).orElse(null);
-  }
-
-  static boolean isTrue(Entry entry, String attribute) {
-    return "TRUE".equalsIgnoreCase(entry.getAttributeValue(attribute));
   }
 }

@@ -38,10 +38,9 @@ public final class UserMapper {
     return new UserInfo(
         account.id(),
         account.name(),
-        Optional.ofNullable(account.account().getAttributeValue(ZimbraAttributes.DISPLAY_NAME))
-            .orElse(""),
+        account.account().displayName(),
         Optional.ofNullable(publicServiceUrl(account)).orElse(""),
-        status(account.account()),
+        account.account().status(),
         account.isExternalVirtual() ? "GUEST" : "INTERNAL",
         account.cosId(),
         account.domainId().orElse(null),
@@ -97,21 +96,20 @@ public final class UserMapper {
     return account.domainName();
   }
 
-  static String status(Entry account) {
-    String status = account.getAttributeValue(ZimbraAttributes.ACCOUNT_STATUS);
+  static String status(String status) {
     if (status == null || !ACCOUNT_STATUSES.contains(status)) {
       return "ACTIVE";
     }
-    return status.toUpperCase(Locale.ROOT);
+    return status.toUpperCase(Locale.ROOT).intern();
   }
 
   static String locale(ResolvedAccount account, Function<String, Optional<Entry>> servers) {
     String value =
         firstNonNull(
-            account.accountOrCos(ZimbraAttributes.PREF_LOCALE),
-            account.accountOrCos(ZimbraAttributes.LOCALE),
+            account.accountOrCos(account.account().prefLocale(), ZimbraAttributes.PREF_LOCALE),
+            account.accountOrCos(account.account().locale(), ZimbraAttributes.LOCALE),
             account.domain().map(d -> d.getAttributeValue(ZimbraAttributes.LOCALE)).orElse(null),
-            Optional.ofNullable(account.account().getAttributeValue(ZimbraAttributes.MAIL_HOST))
+            Optional.ofNullable(account.account().mailHost())
                 .flatMap(servers)
                 .map(s -> s.getAttributeValue(ZimbraAttributes.LOCALE))
                 .orElse(null),
@@ -134,7 +132,10 @@ public final class UserMapper {
   private static Map<String, String> accountInherited(ResolvedAccount account) {
     Map<String, String> values = new TreeMap<>();
     account.cos().ifPresent(cos -> putSingleValued(cos, values));
-    putSingleValued(account.account(), values);
+    CompactAccount compact = account.account();
+    for (int i = 0; i < compact.settingNames().length; i++) {
+      values.put(compact.settingNames()[i], compact.settingValues()[i]);
+    }
     return values;
   }
 
@@ -142,14 +143,19 @@ public final class UserMapper {
     for (Attribute attribute : entry.getAttributes()) {
       String name = attribute.getName();
       if (isSetting(name)) {
-        values.put(SETTING_NAMES.getOrDefault(name, name), attribute.getValue());
+        values.put(canonicalSettingName(name), attribute.getValue());
       }
     }
   }
 
-  private static boolean isSetting(String name) {
+  static boolean isSetting(String name) {
     return name.startsWith(FEATURE_PREFIX)
         || CAPABILITY_PREFIXES.stream().anyMatch(name::startsWith);
+  }
+
+  static String canonicalSettingName(String name) {
+    String canonical = SETTING_NAMES.get(name);
+    return canonical != null ? canonical : name.intern();
   }
 
   private static Map<String, String> canonicalNames(List<String> names) {

@@ -92,7 +92,7 @@ class AuthTokenVerifierTest {
     var verified = verify(token("0", KEY_HEX, claims()));
 
     assertThat(verified).isPresent();
-    assertThat(verified.get().account().entry().getAttributeValue("zimbraId"))
+    assertThat(verified.get().account().account().id())
         .isEqualTo(ACCOUNT_ID);
     assertThat(verified.get().expiresAt()).isEqualTo(NOW + 60_000);
     assertThat(verified.get().anyAdmin()).isFalse();

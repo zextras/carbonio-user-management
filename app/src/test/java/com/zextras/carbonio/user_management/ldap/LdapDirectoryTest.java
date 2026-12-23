@@ -80,4 +80,20 @@ class LdapDirectoryTest {
   void aBatchOfTheSameCountAsMatchesIsNotAnError() {
     assertThat(directory.accountsByIds(List.of("id-1", "id-2"))).hasSize(2);
   }
+
+  @Test
+  void aBatchWithADuplicatedIdIsAnErrorWhateverItsSize() {
+    assertThatThrownBy(() -> directory.accountsByIds(List.of("id-dup", "absent")))
+        .isInstanceOf(AmbiguousMatchException.class);
+  }
+
+  @Test
+  void ambiguityMessagesNeverCarryTheAddress() throws Exception {
+    account("twin-c", "id-3", "private.person@example.com");
+    account("twin-d", "id-4", "private.person@example.com");
+
+    assertThatThrownBy(() -> directory.accountByAddress("private.person@example.com"))
+        .isInstanceOf(AmbiguousMatchException.class)
+        .hasMessage("More than one entry matches account by address");
+  }
 }

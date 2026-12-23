@@ -144,7 +144,7 @@ public class CachedDirectory {
       }
       read.result().complete(fresh);
       return fresh;
-    } catch (RuntimeException e) {
+    } catch (Throwable e) {
       synchronized (configLock) {
         configInFlight = null;
       }
@@ -166,7 +166,7 @@ public class CachedDirectory {
             key ->
                 directory
                     .accountById(key)
-                    .map(entry -> newSessionAccount(entry, null))
+                    .map(entry -> newSessionAccount(CompactAccount.from(entry), null))
                     .orElse(null)));
   }
 
@@ -178,8 +178,8 @@ public class CachedDirectory {
     }
     if (!missing.isEmpty()) {
       for (Entry entry : directory.accountsByIds(missing)) {
-        SessionAccount account = newSessionAccount(entry, null);
-        accounts.put(accountId(entry), account);
+        SessionAccount account = newSessionAccount(CompactAccount.from(entry), null);
+        accounts.put(account.account().id(), account);
         found.add(account);
       }
     }
@@ -191,7 +191,7 @@ public class CachedDirectory {
     Optional<Entry> read =
         fromMaster ? directory.accountByIdFromMaster(id) : directory.accountById(id);
     Optional<SessionAccount> fresh =
-        read.map(entry -> newSessionAccount(entry, reloadedForValidityValue));
+        read.map(entry -> newSessionAccount(CompactAccount.from(entry), reloadedForValidityValue));
     if (fresh.isPresent()) {
       accounts.put(id, fresh.get());
     } else {
@@ -201,30 +201,20 @@ public class CachedDirectory {
   }
 
   public record SessionAccount(
-      Entry entry, Integer highestValidityReloadedFor, long expiresAtNanos) {}
+      CompactAccount account, Integer highestValidityReloadedFor, long expiresAtNanos) {}
 
-  private SessionAccount newSessionAccount(Entry entry, Integer reloadedForValidityValue) {
+  private SessionAccount newSessionAccount(CompactAccount account, Integer reloadedForValidityValue) {
     return new SessionAccount(
-        entry,
+        account,
         reloadedForValidityValue,
         ticker.read() + TimeUnit.SECONDS.toNanos(settings.ttlSeconds()));
   }
 
-  private static String accountId(Entry entry) {
-    return entry.getAttributeValue(ZimbraAttributes.ID);
-  }
-
-  private static List<String> addressesOf(SessionAccount account) {
-    Entry entry = account.entry();
-    List<String> addresses = new ArrayList<>();
-    addresses.add(AccountResolver.accountName(entry));
-    for (String attribute :
-        List.of(ZimbraAttributes.MAIL_ALIAS, ZimbraAttributes.OLD_MAIL_ADDRESS)) {
-      String[] values = entry.getAttributeValues(attribute);
-      if (values != null) {
-        addresses.addAll(Arrays.asList(values));
-      }
-    }
+  private static List<String> addressesOf(SessionAccount session) {
+    CompactAccount account = session.account();
+    List<String> addresses = new ArrayList<>(account.addresses().length + 1);
+    addresses.add(account.name());
+    addresses.addAll(Arrays.asList(account.addresses()));
     return addresses;
   }
 
@@ -258,8 +248,8 @@ public class CachedDirectory {
         .accountByAddress(address)
         .map(
             entry -> {
-              SessionAccount account = newSessionAccount(entry, null);
-              accounts.put(accountId(entry), account);
+              SessionAccount account = newSessionAccount(CompactAccount.from(entry), null);
+              accounts.put(account.account().id(), account);
               return account;
             });
   }

@@ -16,6 +16,8 @@ import static org.mockito.Mockito.when;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.logging.LogCapture;
+import com.zextras.carbonio.user_management.rest.UserResource;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Duration;
@@ -38,6 +40,8 @@ class UserServiceCoalesceTest {
   private UserInfoCache userInfoCache;
   private UserMyselfCache userMyselfCache;
   private UserService userService;
+  private CompletableFuture<?> pendingLeader;
+  private CountDownLatch pendingRelease;
 
   @BeforeEach
   void setUp() {
@@ -244,5 +248,105 @@ class UserServiceCoalesceTest {
 
     assertThat(loads.get()).isEqualTo(2);
     verify(userMyselfCache, times(2)).getByToken("token-1");
+  }
+
+  private void holdLeader(
+      Runnable leaderCall, CountDownLatch leaderStarted, CountDownLatch release) throws Exception {
+    CompletableFuture<?> leader = CompletableFuture.runAsync(leaderCall);
+    assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
+    this.pendingLeader = leader;
+    this.pendingRelease = release;
+  }
+
+  private void finishLeader() throws Exception {
+    pendingRelease.countDown();
+    pendingLeader.get(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void aMyselfWaiterTimeoutNeverCarriesTheTokenInTheMessageOrTheLogs() throws Exception {
+    String token = "ZX-SECRET-AUTH-TOKEN-0123456789abcdef";
+    UserService service = serviceWithBudget(200);
+    UserResource resource = new UserResource(service);
+    when(userMyselfCache.getByToken(token)).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byToken(token))
+        .thenAnswer(
+            inv -> {
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return Optional.empty();
+            });
+    holdLeader(
+        () -> service.getUserMyself(token, false), leaderStarted, release);
+
+    try (LogCapture logs = new LogCapture()) {
+      assertThatThrownBy(() -> service.getUserMyself(token, false))
+          .isInstanceOf(DirectoryException.class)
+          .hasMessage("Timed out waiting for the in-flight load of myself");
+      assertThat(resource.getMyself(token, false).getStatus()).isEqualTo(424);
+
+      assertThat(logs.lines())
+          .anyMatch(line -> line.contains("Timed out waiting for the in-flight load of myself"))
+          .noneMatch(line -> line.contains(token));
+    } finally {
+      finishLeader();
+    }
+  }
+
+  @Test
+  void anEmailWaiterTimeoutNeverCarriesTheAddressInTheMessageOrTheLogs() throws Exception {
+    String email = "private.person@example.com";
+    UserService service = serviceWithBudget(200);
+    UserResource resource = new UserResource(service);
+    when(userInfoCache.getByEmail(email)).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byEmail(email))
+        .thenAnswer(
+            inv -> {
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return Optional.empty();
+            });
+    holdLeader(() -> service.getUserByEmail(email), leaderStarted, release);
+
+    try (LogCapture logs = new LogCapture()) {
+      assertThatThrownBy(() -> service.getUserByEmail(email))
+          .isInstanceOf(DirectoryException.class)
+          .hasMessage("Timed out waiting for the in-flight load of email");
+      assertThat(resource.getByEmail(email).getStatus()).isEqualTo(424);
+
+      assertThat(logs.lines())
+          .anyMatch(line -> line.contains("Timed out waiting for the in-flight load of email"))
+          .noneMatch(line -> line.contains("private.person"));
+    } finally {
+      finishLeader();
+    }
+  }
+
+  @Test
+  void anIdWaiterTimeoutNamesTheIdButNothingElse() throws Exception {
+    UserService service = serviceWithBudget(200);
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byId("user-1"))
+        .thenAnswer(
+            inv -> {
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return Optional.empty();
+            });
+    holdLeader(() -> service.getUserById("user-1"), leaderStarted, release);
+
+    try {
+      assertThatThrownBy(() -> service.getUserById("user-1"))
+          .isInstanceOf(DirectoryException.class)
+          .hasMessage("Timed out waiting for the in-flight load of id user-1");
+    } finally {
+      finishLeader();
+    }
   }
 }

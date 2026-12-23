@@ -57,9 +57,9 @@ public class AuthTokenVerifier {
     if (account.isEmpty()) {
       return Optional.empty();
     }
-    if (token.isZimbraUser() && !isRegistered(account.get().entry(), token.tokenId())) {
+    if (token.isZimbraUser() && !account.get().account().isRegistered(token.tokenId())) {
       account = cachedDirectory.reloadSessionAccount(token.accountId(), null, true);
-      if (account.isEmpty() || !isRegistered(account.get().entry(), token.tokenId())) {
+      if (account.isEmpty() || !account.get().account().isRegistered(token.tokenId())) {
         logger.debug("Auth token not registered on account {}", token.accountId());
         return Optional.empty();
       }
@@ -102,7 +102,7 @@ public class AuthTokenVerifier {
 
     Optional<byte[]> key = Optional.ofNullable(keys(config).get(version));
     if (key.isEmpty()) {
-      logger.debug("Unknown auth token key version {}", version);
+      logger.debug("Unknown auth token key version");
       return Optional.empty();
     }
     byte[] expected = hmacHex(data, key.get()).getBytes(StandardCharsets.US_ASCII);
@@ -147,20 +147,6 @@ public class AuthTokenVerifier {
     }
   }
 
-  private static boolean isRegistered(Entry account, String tokenId) {
-    String[] registered = account.getAttributeValues(ZimbraAttributes.AUTH_TOKENS);
-    if (registered == null) {
-      return false;
-    }
-    for (String value : registered) {
-      int bar = value.indexOf('|');
-      if (bar > 0 && value.substring(0, bar).equals(tokenId)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private Optional<SessionAccount> checkValidityValue(
       Entry config, AuthTokenClaims token, SessionAccount account) {
     String enabled = config.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE_ENABLED);
@@ -168,7 +154,7 @@ public class AuthTokenVerifier {
       return Optional.of(account);
     }
     int tokenValue = token.validityValue();
-    int accountValue = validityValue(account.entry());
+    int accountValue = account.account().validityValue();
     if (accountValue == tokenValue) {
       return Optional.of(account);
     }
@@ -180,16 +166,7 @@ public class AuthTokenVerifier {
     // replica, like mailbox Account.checkAuthTokenValidityValue
     return cachedDirectory
         .reloadSessionAccount(token.accountId(), tokenValue, false)
-        .filter(reloaded -> validityValue(reloaded.entry()) == tokenValue);
-  }
-
-  private static int validityValue(Entry account) {
-    String value = account.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
-    try {
-      return value == null ? -1 : Integer.parseInt(value);
-    } catch (NumberFormatException e) {
-      return -1;
-    }
+        .filter(reloaded -> reloaded.account().validityValue() == tokenValue);
   }
 
   public record VerifiedToken(SessionAccount account, long expiresAt, boolean anyAdmin) {}

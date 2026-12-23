@@ -30,6 +30,7 @@ class LdapPoolBehaviorTest {
   private final AtomicInteger binds = new AtomicInteger();
   private final AtomicInteger searches = new AtomicInteger();
   private volatile CountDownLatch holdSearches = new CountDownLatch(0);
+  private final AtomicInteger dropSearches = new AtomicInteger();
   private volatile long sleepMillis;
   private InMemoryDirectoryServer server;
   private LDAPConnectionPool pool;
@@ -49,6 +50,10 @@ class LdapPoolBehaviorTest {
           @Override
           public void processSearchRequest(InMemoryInterceptedSearchRequest request) {
             searches.incrementAndGet();
+            if (dropSearches.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+              restartTheServerDroppingEveryConnection();
+              return;
+            }
             try {
               holdSearches.await(10, TimeUnit.SECONDS);
               Thread.sleep(sleepMillis);
@@ -60,6 +65,15 @@ class LdapPoolBehaviorTest {
     server = new InMemoryDirectoryServer(config);
     server.startListening();
     server.add("dn: " + BASE, "objectClass: domain", "dc: root");
+  }
+
+  private void restartTheServerDroppingEveryConnection() {
+    try {
+      server.shutDown(true);
+      server.startListening();
+    } catch (LDAPException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @AfterEach
@@ -125,11 +139,49 @@ class LdapPoolBehaviorTest {
   @Test
   void aDroppedConnectionIsRetriedOnce() throws Exception {
     LDAPConnectionPool retrying = pool(1, 5_000, 1_000);
-    server.shutDown(true);
-    server.startListening();
+    dropTheConnectionDuringTheNextSearches(1);
 
     assertThat(retrying.getEntry(BASE)).isNotNull();
+
+    assertThat(searches.get()).isEqualTo(2);
     assertThat(binds.get()).isEqualTo(2);
+  }
+
+  @Test
+  void aSecondLossInARowIsNotRetriedAThirdTime() throws Exception {
+    LDAPConnectionPool retrying = pool(1, 5_000, 1_000);
+    dropTheConnectionDuringTheNextSearches(2);
+
+    assertThatThrownBy(() -> retrying.getEntry(BASE))
+        .isInstanceOfSatisfying(
+            LDAPException.class,
+            e -> assertThat(e.getResultCode()).isEqualTo(ResultCode.SERVER_DOWN));
+
+    assertThat(searches.get()).isEqualTo(2);
+  }
+
+  @Test
+  void aTimeoutFailureNamesNeitherTheFilterNorTheAddressItSearchedFor() throws Exception {
+    LdapDirectory directory = new LdapDirectory(pool(2, 300, 300), BASE);
+    sleepMillis = 1_200;
+
+    assertThatThrownBy(() -> directory.accountByAddress("private.person@example.com"))
+        .isInstanceOf(DirectoryException.class)
+        .satisfies(
+            e -> {
+              assertThat(e).hasMessage("LDAP search failed: account by address");
+              assertThat(e.getCause())
+                  .isInstanceOfSatisfying(
+                      LDAPException.class,
+                      cause -> assertThat(cause.getResultCode()).isEqualTo(ResultCode.TIMEOUT));
+              for (Throwable t = e; t != null; t = t.getCause()) {
+                assertThat(String.valueOf(t.getMessage())).doesNotContain("private.person");
+              }
+            });
+  }
+
+  private void dropTheConnectionDuringTheNextSearches(int count) {
+    dropSearches.set(count);
   }
 
   private static void waitUntil(BooleanSupplier condition) throws InterruptedException {

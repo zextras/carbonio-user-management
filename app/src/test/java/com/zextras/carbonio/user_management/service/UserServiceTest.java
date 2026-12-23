@@ -132,7 +132,6 @@ class UserServiceTest {
       userService.getUserMyself("token-1", false);
 
       verifyNoInteractions(directory);
-      verify(userInfoCache, never()).put(any(UserInfo.class));
       verify(userInfoCache, never()).put(any(), any(), any());
     }
 
@@ -157,6 +156,48 @@ class UserServiceTest {
               Duration.ofSeconds(42));
     }
 
+    private AuthenticatedUser authenticated(long sessionLifetimeMs, Duration accountTtl) {
+      return new AuthenticatedUser(
+          sampleMyself(),
+          sessionLifetimeMs,
+          new UserEntry(sampleUserInfo(), List.of(), accountTtl));
+    }
+
+    @Test
+    void theMyselfEntryNeverOutlivesTheAccountEntryItWasBuiltFrom() {
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1"))
+          .thenReturn(Optional.of(authenticated(3_600_000L, Duration.ofSeconds(10))));
+      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
+
+      userService.getUserMyself("token-1", false);
+
+      verify(userMyselfCache).computeExpiresAt(10_000L);
+    }
+
+    @Test
+    void theMyselfEntryNeverOutlivesTheSessionEither() {
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1"))
+          .thenReturn(Optional.of(authenticated(5_000L, Duration.ofSeconds(600))));
+      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
+
+      userService.getUserMyself("token-1", false);
+
+      verify(userMyselfCache).computeExpiresAt(5_000L);
+    }
+
+    @Test
+    void anAccountEntryWithNothingLeftMakesTheMyselfUncacheable() {
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1"))
+          .thenReturn(Optional.of(authenticated(3_600_000L, Duration.ZERO)));
+
+      assertThat(userService.getUserMyself("token-1", false)).contains(sampleMyself());
+
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
+    }
+
     @Test
     void cacheHit_skipsWarmingWhenUserInfoAlreadyCached() {
       UserMyself myself = sampleMyself();
@@ -165,7 +206,7 @@ class UserServiceTest {
 
       userService.getUserMyself("token-1", false);
 
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
 
     @Test

@@ -6,7 +6,7 @@ record AuthTokenClaims(
     String accountId,
     Long expiresAt,
     String type,
-    String tokenId,
+    int tokenId,
     int validityValue,
     boolean anyAdmin) {
 
@@ -15,7 +15,7 @@ record AuthTokenClaims(
         claims.get("id"),
         parseLong(claims.get("exp")),
         claims.get("type"),
-        String.valueOf(parseInt(claims.get("tid"))),
+        parseInt(claims.get("tid")),
         parseInt(claims.get("vv")),
         "1".equals(claims.get("admin"))
             || "1".equals(claims.get("domain"))

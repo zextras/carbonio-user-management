@@ -17,8 +17,10 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.net.IDN;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 @ApplicationScoped
@@ -108,7 +110,8 @@ public class LdapDirectory {
         source,
         Filter.createANDFilter(
             Filter.createEqualityFilter(ZimbraAttributes.ID, id), accountClass()),
-        ACCOUNT_ATTRIBUTES);
+        ACCOUNT_ATTRIBUTES,
+        "account " + id);
   }
 
   public List<Entry> accountsByIds(Collection<String> ids) {
@@ -118,7 +121,21 @@ public class LdapDirectory {
     Filter anyId =
         Filter.createORFilter(
             ids.stream().map(id -> Filter.createEqualityFilter(ZimbraAttributes.ID, id)).toList());
-    return search(Filter.createANDFilter(anyId, accountClass()), ACCOUNT_ATTRIBUTES, ids.size());
+    List<Entry> entries =
+        search(
+            ldap,
+            Filter.createANDFilter(anyId, accountClass()),
+            ACCOUNT_ATTRIBUTES,
+            ids.size(),
+            "accounts by ids");
+    Set<String> returned = new HashSet<>();
+    for (Entry entry : entries) {
+      if (!returned.add(entry.getAttributeValue(ZimbraAttributes.ID))) {
+        throw new AmbiguousMatchException(
+            "More than one entry has the same " + ZimbraAttributes.ID + " in accounts by ids");
+      }
+    }
+    return entries;
   }
 
   public Optional<Entry> domainByName(String name) {
@@ -128,7 +145,8 @@ public class LdapDirectory {
             Filter.createEqualityFilter(ZimbraAttributes.DOMAIN_NAME, ascii),
             Filter.createEqualityFilter(
                 ZimbraObjectClasses.OBJECT_CLASS, ZimbraObjectClasses.DOMAIN)),
-        DOMAIN_ATTRIBUTES);
+        DOMAIN_ATTRIBUTES,
+        "domain " + ascii);
   }
 
   public Optional<Entry> domainById(String id) {
@@ -137,7 +155,8 @@ public class LdapDirectory {
             Filter.createEqualityFilter(ZimbraAttributes.ID, id),
             Filter.createEqualityFilter(
                 ZimbraObjectClasses.OBJECT_CLASS, ZimbraObjectClasses.DOMAIN)),
-        DOMAIN_ATTRIBUTES);
+        DOMAIN_ATTRIBUTES,
+        "domain " + id);
   }
 
   public Optional<Entry> cosById(String id) {
@@ -145,7 +164,8 @@ public class LdapDirectory {
         Filter.createANDFilter(
             Filter.createEqualityFilter(ZimbraAttributes.ID, id),
             Filter.createEqualityFilter(ZimbraObjectClasses.OBJECT_CLASS, ZimbraObjectClasses.COS)),
-        COS_ATTRIBUTES);
+        COS_ATTRIBUTES,
+        "cos " + id);
   }
 
   public Optional<Entry> cosByName(String name) {
@@ -153,7 +173,8 @@ public class LdapDirectory {
         Filter.createANDFilter(
             Filter.createEqualityFilter(ZimbraAttributes.COMMON_NAME, name),
             Filter.createEqualityFilter(ZimbraObjectClasses.OBJECT_CLASS, ZimbraObjectClasses.COS)),
-        COS_ATTRIBUTES);
+        COS_ATTRIBUTES,
+        "cos " + name);
   }
 
   public Optional<Entry> serverByName(String name) {
@@ -162,7 +183,8 @@ public class LdapDirectory {
             Filter.createEqualityFilter(ZimbraAttributes.COMMON_NAME, name),
             Filter.createEqualityFilter(
                 ZimbraObjectClasses.OBJECT_CLASS, ZimbraObjectClasses.SERVER)),
-        SERVER_ATTRIBUTES);
+        SERVER_ATTRIBUTES,
+        "server " + name);
   }
 
   public Entry config() {
@@ -176,7 +198,11 @@ public class LdapDirectory {
             Filter.createEqualityFilter(ZimbraAttributes.MAIL_DELIVERY_ADDRESS, address),
             Filter.createEqualityFilter(ZimbraAttributes.MAIL_ALIAS, address),
             Filter.createEqualityFilter(ZimbraAttributes.OLD_MAIL_ADDRESS, address));
-    return searchOne(Filter.createANDFilter(byAddress, accountClass()), ACCOUNT_ATTRIBUTES);
+    return searchOne(
+        ldap,
+        Filter.createANDFilter(byAddress, accountClass()),
+        ACCOUNT_ATTRIBUTES,
+        "account by address");
   }
 
   static String toAsciiDomain(String domain) {
@@ -196,28 +222,25 @@ public class LdapDirectory {
     try {
       return Optional.ofNullable(ldap.getEntry(dn, attributes.toArray(String[]::new)));
     } catch (LDAPException e) {
-      throw new DirectoryException("LDAP read failed for " + dn, e);
+      throw failure("LDAP read failed for " + dn, e);
     }
   }
 
-  private Optional<Entry> searchOne(Filter filter, List<String> attributes) {
-    return searchOne(ldap, filter, attributes);
+  private Optional<Entry> searchOne(Filter filter, List<String> attributes, String what) {
+    return searchOne(ldap, filter, attributes, what);
   }
 
-  private Optional<Entry> searchOne(LDAPInterface source, Filter filter, List<String> attributes) {
-    List<Entry> entries = search(source, filter, attributes, 2);
+  private Optional<Entry> searchOne(
+      LDAPInterface source, Filter filter, List<String> attributes, String what) {
+    List<Entry> entries = search(source, filter, attributes, 2, what);
     if (entries.size() > 1) {
-      throw new AmbiguousMatchException("More than one entry matches " + filter);
+      throw new AmbiguousMatchException("More than one entry matches " + what);
     }
     return entries.stream().findFirst();
   }
 
-  private List<Entry> search(Filter filter, List<String> attributes, int sizeLimit) {
-    return search(ldap, filter, attributes, sizeLimit);
-  }
-
   private List<Entry> search(
-      LDAPInterface source, Filter filter, List<String> attributes, int sizeLimit) {
+      LDAPInterface source, Filter filter, List<String> attributes, int sizeLimit, String what) {
     try {
       SearchRequest request =
           new SearchRequest(baseDn, SearchScope.SUB, filter, attributes.toArray(String[]::new));
@@ -225,12 +248,18 @@ public class LdapDirectory {
       return source.search(request).getSearchEntries().stream().map(Entry.class::cast).toList();
     } catch (LDAPSearchException e) {
       if (e.getResultCode() == ResultCode.SIZE_LIMIT_EXCEEDED) {
-        throw new AmbiguousMatchException("More than " + sizeLimit + " entries match " + filter);
+        throw new AmbiguousMatchException("More than " + sizeLimit + " entries match " + what);
       }
-      throw new DirectoryException("LDAP search failed: " + filter, e);
+      throw failure("LDAP search failed: " + what, e);
     } catch (LDAPException e) {
-      throw new DirectoryException("LDAP search failed: " + filter, e);
+      throw failure("LDAP search failed: " + what, e);
     }
+  }
+
+  private static DirectoryException failure(String message, LDAPException e) {
+    LDAPException redacted = new LDAPException(e.getResultCode(), e.getResultCode().getName());
+    redacted.setStackTrace(e.getStackTrace());
+    return new DirectoryException(message, redacted);
   }
 
   @SafeVarargs

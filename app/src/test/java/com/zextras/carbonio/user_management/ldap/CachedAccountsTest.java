@@ -205,4 +205,37 @@ class CachedAccountsTest {
 
     assertThat(accountReads()).isEqualTo(1);
   }
+
+  private LdapUserDirectory directoryWithTtl(long ttlSeconds) {
+    CachedDirectory uncached =
+        new CachedDirectory(
+            new LdapDirectory(counting.ldap(), BASE),
+            TestCacheSettings.of(ttlSeconds, now::get),
+            now::get);
+    return new LdapUserDirectory(
+        uncached,
+        new AccountResolver(uncached),
+        new AuthTokenVerifier(uncached, Clock.systemUTC()),
+        Clock.systemUTC());
+  }
+
+  @Test
+  void aTtlOfZeroOrLessMakesEveryRequestReadTheAccountAgain() {
+    for (long ttl : new long[] {0, -1}) {
+      LdapUserDirectory uncached = directoryWithTtl(ttl);
+      counting.reset();
+
+      uncached.byId(ONE);
+      uncached.byId(ONE);
+      uncached.byIds(List.of(ONE));
+      uncached.byIds(List.of(ONE));
+      uncached.byEmail("one@example.com");
+      uncached.byEmail("one@example.com");
+      uncached.byEmail("first@example.com");
+
+      assertThat(accountReads()).as("ttl " + ttl + " account id reads").isEqualTo(4);
+      assertThat(searchesFor("one@example.com")).as("ttl " + ttl + " address reads").isEqualTo(2);
+      assertThat(searchesFor("first@example.com")).isEqualTo(1);
+    }
+  }
 }

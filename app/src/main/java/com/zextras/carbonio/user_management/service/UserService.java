@@ -93,6 +93,7 @@ public class UserService {
     return coalesce(
         bypassCache ? inflightMyselfBypass : inflightMyself,
         token,
+        "myself",
         () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
         () -> loadUserMyself(token));
   }
@@ -104,9 +105,14 @@ public class UserService {
       return Optional.empty();
     }
     UserMyself myself = authenticated.get().myself();
-    cacheEntry(authenticated.get().userEntry());
-    long expiresAt = userMyselfCache.computeExpiresAt(authenticated.get().sessionLifetimeMs());
-    myself = cacheMyself(myself.userId(), token, myself, expiresAt);
+    UserEntry userEntry = authenticated.get().userEntry();
+    cacheEntry(userEntry);
+    long lifetimeMs =
+        Math.min(authenticated.get().sessionLifetimeMs(), userEntry.cacheTtl().toMillis());
+    if (lifetimeMs > 0) {
+      long expiresAt = userMyselfCache.computeExpiresAt(lifetimeMs);
+      myself = cacheMyself(myself.userId(), token, myself, expiresAt);
+    }
     logger.debug("GetUserMyself resolved from the directory for userId {}", myself.userId());
     return Optional.of(myself);
   }
@@ -123,12 +129,13 @@ public class UserService {
     return coalesce(
         inflightById,
         userId,
+        "id " + userId,
         () -> userInfoCache.getByUserId(userId),
         () -> directory.byId(userId).map(this::cacheEntry));
   }
 
   public Optional<UserInfo> getUserByEmail(String email) {
-    logger.debug("GetUserByEmail requested: {}", email);
+    logger.debug("GetUserByEmail requested");
 
     String address = directory.normalizeEmail(email);
     Optional<UserInfo> cached = userInfoCache.getByEmail(address);
@@ -140,6 +147,7 @@ public class UserService {
     return coalesce(
         inflightByEmail,
         address,
+        "email",
         () -> userInfoCache.getByEmail(address),
         () -> directory.byEmail(address).map(this::cacheEntry));
   }
@@ -185,12 +193,13 @@ public class UserService {
   private <V> Optional<V> coalesce(
       ConcurrentHashMap<String, CompletableFuture<Optional<V>>> inflight,
       String key,
+      String label,
       Supplier<Optional<V>> cached,
       Supplier<Optional<V>> loader) {
     CompletableFuture<Optional<V>> future = new CompletableFuture<>();
     CompletableFuture<Optional<V>> existing = inflight.putIfAbsent(key, future);
     if (existing != null) {
-      return await(existing, key);
+      return await(existing, label);
     }
     try {
       Optional<V> result = cached.get();
@@ -207,20 +216,20 @@ public class UserService {
     }
   }
 
-  private <V> Optional<V> await(CompletableFuture<Optional<V>> leader, String key) {
+  private <V> Optional<V> await(CompletableFuture<Optional<V>> leader, String label) {
     try {
       return leader.get(waitBudget.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
-      throw new DirectoryException("Timed out waiting for the in-flight load of " + key, e);
+      throw new DirectoryException("Timed out waiting for the in-flight load of " + label, e);
     } catch (ExecutionException e) {
       Throwable cause = e.getCause();
       if (cause instanceof RuntimeException re) {
         throw re;
       }
-      throw new DirectoryException("In-flight load failed for " + key, cause);
+      throw new DirectoryException("In-flight load failed for " + label, cause);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new DirectoryException("Interrupted waiting for the in-flight load of " + key, e);
+      throw new DirectoryException("Interrupted waiting for the in-flight load of " + label, e);
     }
   }
 }

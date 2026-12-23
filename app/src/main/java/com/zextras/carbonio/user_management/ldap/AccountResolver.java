@@ -21,11 +21,11 @@ public class AccountResolver {
     this.directory = directory;
   }
 
-  public ResolvedAccount resolve(Entry account) {
+  public ResolvedAccount resolve(CompactAccount account) {
     return new Lookups().resolve(account);
   }
 
-  public List<ResolvedAccount> resolveAll(List<Entry> accounts) {
+  public List<ResolvedAccount> resolveAll(List<CompactAccount> accounts) {
     Lookups lookups = new Lookups();
     return accounts.stream().map(lookups::resolve).toList();
   }
@@ -37,23 +37,17 @@ public class AccountResolver {
     private final Map<String, Optional<Entry>> cosesByName = new HashMap<>();
     private Entry config;
 
-    private ResolvedAccount resolve(Entry account) {
-      String name = accountName(account);
-      int at = name.lastIndexOf('@');
+    private ResolvedAccount resolve(CompactAccount account) {
       Optional<Entry> domain =
-          at < 0
+          account.domainName() == null
               ? Optional.empty()
-              : domains.computeIfAbsent(name.substring(at + 1), directory::domainByName);
-      boolean external =
-          ResolvedAccount.isTrue(account, ZimbraAttributes.IS_EXTERNAL_VIRTUAL_ACCOUNT);
+              : domains.computeIfAbsent(account.domainName(), directory::domainByName);
       return new ResolvedAccount(
-          account, name, domain, cos(account, domain, external), this::config);
+          account, domain, cos(account, domain, account.externalVirtual()), this::config);
     }
 
-    private Optional<Entry> cos(Entry account, Optional<Entry> domain, boolean external) {
-      Optional<Entry> cos =
-          Optional.ofNullable(account.getAttributeValue(ZimbraAttributes.COS_ID))
-              .flatMap(this::cosById);
+    private Optional<Entry> cos(CompactAccount account, Optional<Entry> domain, boolean external) {
+      Optional<Entry> cos = Optional.ofNullable(account.cosId()).flatMap(this::cosById);
       if (cos.isPresent()) {
         return cos;
       }
@@ -93,7 +87,12 @@ public class AccountResolver {
     if (deliveryAddress != null) {
       return deliveryAddress;
     }
-    return dnToEmail(account.getDN());
+    try {
+      return dnToEmail(account.getDN());
+    } catch (DirectoryException e) {
+      throw new DirectoryException(
+          e.getMessage() + " of account " + account.getAttributeValue(ZimbraAttributes.ID), null);
+    }
   }
 
   static String dnToEmail(String dn) {
@@ -105,27 +104,27 @@ public class AccountResolver {
         if (domain.length() > 0) {
           domain.append('.');
         }
-        domain.append(unescapeRdnValue(dn, parts[i].substring(3)));
+        domain.append(unescapeRdnValue(parts[i].substring(3)));
       } else if (i == 0 && parts[i].startsWith("uid=")) {
-        localPart = unescapeRdnValue(dn, parts[i].substring(4));
+        localPart = unescapeRdnValue(parts[i].substring(4));
       } else if (i == 0 && parts[i].startsWith("cn=")) {
-        localPart = unescapeRdnValue(dn, parts[i].substring(3));
+        localPart = unescapeRdnValue(parts[i].substring(3));
       }
     }
     if (localPart == null) {
-      throw new DirectoryException("Unable to map dn [" + dn + "] to email", null);
+      throw new DirectoryException("Unable to map the dn to an email", null);
     }
     return domain.length() == 0 ? localPart : localPart + "@" + domain;
   }
 
-  private static String unescapeRdnValue(String dn, String value) {
+  private static String unescapeRdnValue(String value) {
     try {
       if (Rdn.unescapeValue(value) instanceof String unescaped) {
         return unescaped;
       }
     } catch (IllegalArgumentException e) {
-      throw new DirectoryException("Unable to map dn [" + dn + "] to email", e);
+      throw new DirectoryException("Unable to map the dn to an email", null);
     }
-    throw new DirectoryException("Unable to map dn [" + dn + "] to email", null);
+    throw new DirectoryException("Unable to map the dn to an email", null);
   }
 }
