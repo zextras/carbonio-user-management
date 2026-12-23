@@ -2,6 +2,7 @@ package com.zextras.carbonio.user_management.service;
 
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,7 +18,7 @@ public interface UserDirectory {
 
   Optional<AuthenticatedUser> byToken(String token);
 
-  record UserEntry(UserInfo info, List<String> aliases) {}
+  record UserEntry(UserInfo info, List<String> aliases, Duration cacheTtl) {}
 
-  record AuthenticatedUser(UserMyself myself, long sessionLifetimeMs) {}
+  record AuthenticatedUser(UserMyself myself, long sessionLifetimeMs, UserEntry userEntry) {}
 }

@@ -91,11 +91,11 @@ class LdapPoolBehaviorTest {
     LdapDirectory directory = new LdapDirectory(pool(1, 10_000, 300), BASE);
     holdSearches = new CountDownLatch(1);
     CompletableFuture<Object> busy =
-        CompletableFuture.supplyAsync(() -> directory.accountById("busy", List.of("uid")));
+        CompletableFuture.supplyAsync(() -> directory.accountById("busy"));
     waitUntil(() -> searches.get() == 1);
 
     long start = System.nanoTime();
-    assertThatThrownBy(() -> directory.accountById("second", List.of("uid")))
+    assertThatThrownBy(() -> directory.accountById("second"))
         .isInstanceOf(DirectoryException.class);
     long waitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 

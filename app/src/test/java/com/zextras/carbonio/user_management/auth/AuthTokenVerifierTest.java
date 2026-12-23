@@ -37,6 +37,7 @@ class AuthTokenVerifierTest {
 
   private InMemoryDirectoryServer server;
   private AuthTokenVerifier verifier;
+  private CachedDirectory cachedDirectory;
   private CountingLdap counting;
   private final AtomicLong nanos = new AtomicLong();
 
@@ -74,6 +75,7 @@ class AuthTokenVerifierTest {
     Ticker ticker = () -> nanos.get();
     CachedDirectory cached =
         new CachedDirectory(directory, TestCacheSettings.of(ttlSeconds, ticker), ticker);
+    cachedDirectory = cached;
     verifier =
         new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
   }
@@ -88,7 +90,7 @@ class AuthTokenVerifierTest {
     var verified = verify(token("0", KEY_HEX, claims()));
 
     assertThat(verified).isPresent();
-    assertThat(verified.get().account().getAttributeValue("zimbraId")).isEqualTo(ACCOUNT_ID);
+    assertThat(verified.get().account().entry().getAttributeValue("zimbraId")).isEqualTo(ACCOUNT_ID);
     assertThat(verified.get().expiresAt()).isEqualTo(NOW + 60_000);
     assertThat(verified.get().anyAdmin()).isFalse();
   }
@@ -366,6 +368,16 @@ class AuthTokenVerifierTest {
     verify(token("0", KEY_HEX, claims()));
 
     assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void usesTheAccountAnotherPathAlreadyLoaded() {
+    cachedDirectory.accountById(ACCOUNT_ID);
+    counting.reset();
+
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+
+    assertThat(accountReads()).isZero();
   }
 
   @Test

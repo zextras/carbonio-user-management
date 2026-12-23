@@ -53,7 +53,7 @@ public class AuthTokenVerifier {
       logger.debug("Auth token expired");
       return Optional.empty();
     }
-    Optional<SessionAccount> account = cachedDirectory.sessionAccount(token.accountId());
+    Optional<SessionAccount> account = cachedDirectory.accountById(token.accountId());
     if (account.isEmpty()) {
       return Optional.empty();
     }
@@ -70,7 +70,7 @@ public class AuthTokenVerifier {
       return Optional.empty();
     }
     return Optional.of(
-        new VerifiedToken(account.get().entry(), token.expiresAt(), token.anyAdmin()));
+        new VerifiedToken(account.get(), token.expiresAt(), token.anyAdmin()));
   }
 
   private static boolean knowsKeyVersion(String encoded, Entry config) {
@@ -192,5 +192,5 @@ public class AuthTokenVerifier {
     }
   }
 
-  public record VerifiedToken(Entry account, long expiresAt, boolean anyAdmin) {}
+  public record VerifiedToken(SessionAccount account, long expiresAt, boolean anyAdmin) {}
 }

@@ -33,7 +33,7 @@ class LdapConnectionPoolProducerTest {
     try {
       LdapDirectory directory = new LdapDirectory(pool, "dc=root");
 
-      assertThatThrownBy(() -> directory.accountById("any", LdapDirectory.ACCOUNT_INFO_ATTRIBUTES))
+      assertThatThrownBy(() -> directory.accountById("any"))
           .isInstanceOf(DirectoryException.class);
       assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);
     } finally {

@@ -85,47 +85,16 @@ public class UserService {
       Optional<UserMyself> cached = userMyselfCache.getByToken(token);
       if (cached.isPresent()) {
         logger.debug("GetUserMyself cache hit");
-        safeWarmUserInfoCache(cached.get());
         return cached;
       }
     }
 
     // Coalesce concurrent lookups for the same token
-    Optional<UserMyself> result =
-        coalesce(
+    return coalesce(
             bypassCache ? inflightMyselfBypass : inflightMyself,
             token,
             () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
             () -> loadUserMyself(token));
-    result.ifPresent(this::safeWarmUserInfoCache);
-    return result;
-  }
-
-  private void safeWarmUserInfoCache(UserMyself myself) {
-    try {
-      warmUserInfoCacheIfAbsent(myself);
-    } catch (Exception e) {
-      logger.warn("Warming UserInfo cache failed for userId={}, ignoring", myself.userId(), e);
-    }
-  }
-
-  private void warmUserInfoCacheIfAbsent(UserMyself myself) {
-    String userId = myself.userId();
-    if (userInfoCache.getByUserId(userId).isPresent()) {
-      return; // already cached
-    }
-    UserInfo userInfo =
-        new UserInfo(
-            myself.userId(),
-            myself.email(),
-            myself.fullName(),
-            myself.domain(),
-            myself.status(),
-            myself.type(),
-            myself.cosId(),
-            myself.domainId(),
-            myself.isGlobalAdmin());
-    cacheInfo(userInfo);
   }
 
   private Optional<UserMyself> loadUserMyself(String token) {
@@ -135,6 +104,7 @@ public class UserService {
       return Optional.empty();
     }
     UserMyself myself = authenticated.get().myself();
+    cacheEntry(authenticated.get().userEntry());
     long expiresAt = userMyselfCache.computeExpiresAt(authenticated.get().sessionLifetimeMs());
     myself = cacheMyself(myself.userId(), token, myself, expiresAt);
     logger.debug("GetUserMyself resolved from the directory for userId {}", myself.userId());
@@ -197,13 +167,8 @@ public class UserService {
 
   // -- Cache helpers --
 
-  private UserInfo cacheInfo(UserInfo userInfo) {
-    userInfoCache.put(userInfo);
-    return userInfo;
-  }
-
   private UserInfo cacheEntry(UserEntry entry) {
-    userInfoCache.put(entry.info(), entry.aliases());
+    userInfoCache.put(entry.info(), entry.aliases(), entry.cacheTtl());
     return entry.info();
   }
 

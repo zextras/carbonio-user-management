@@ -3,19 +3,21 @@ package com.zextras.carbonio.user_management.ldap;
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
 import com.zextras.carbonio.user_management.auth.AuthTokenVerifier;
+import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
 import com.zextras.carbonio.user_management.service.UserDirectory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 @ApplicationScoped
 public class LdapUserDirectory implements UserDirectory {
 
-  private final LdapDirectory directory;
   private final CachedDirectory cached;
   private final AccountResolver resolver;
   private final AuthTokenVerifier tokenVerifier;
@@ -23,12 +25,10 @@ public class LdapUserDirectory implements UserDirectory {
 
   @Inject
   public LdapUserDirectory(
-      LdapDirectory directory,
       CachedDirectory cached,
       AccountResolver resolver,
       AuthTokenVerifier tokenVerifier,
       Clock clock) {
-    this.directory = directory;
     this.cached = cached;
     this.resolver = resolver;
     this.tokenVerifier = tokenVerifier;
@@ -42,26 +42,21 @@ public class LdapUserDirectory implements UserDirectory {
 
   @Override
   public Optional<UserEntry> byId(String userId) {
-    return directory
-        .accountById(userId, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES)
-        .map(resolver::resolve)
-        .map(LdapUserDirectory::toEntry);
+    return cached.accountById(userId).map(this::toEntry);
   }
 
   @Override
   public Optional<UserEntry> byEmail(String normalizedEmail) {
-    return cached
-        .accountByAddress(normalizedEmail)
-        .map(resolver::resolve)
-        .map(LdapUserDirectory::toEntry);
+    return cached.accountByAddress(normalizedEmail).map(this::toEntry);
   }
 
   @Override
   public List<UserEntry> byIds(List<String> userIds) {
-    return resolver
-        .resolveAll(directory.accountsByIds(userIds, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES))
-        .stream()
-        .map(LdapUserDirectory::toEntry)
+    List<SessionAccount> accounts = cached.accountsByIds(userIds);
+    List<ResolvedAccount> resolved =
+        resolver.resolveAll(accounts.stream().map(SessionAccount::entry).toList());
+    return IntStream.range(0, accounts.size())
+        .mapToObj(i -> toEntry(resolved.get(i), accounts.get(i)))
         .toList();
   }
 
@@ -70,21 +65,29 @@ public class LdapUserDirectory implements UserDirectory {
     return tokenVerifier
         .verify(token)
         .map(
-            verified ->
-                new AuthenticatedUser(
-                    UserMapper.toUserMyself(
-                        resolver.resolve(verified.account()), cached::serverByName),
-                    verified.expiresAt() - clock.millis()));
+            verified -> {
+              ResolvedAccount resolved = resolver.resolve(verified.account().entry());
+              return new AuthenticatedUser(
+                  UserMapper.toUserMyself(resolved, cached::serverByName),
+                  verified.expiresAt() - clock.millis(),
+                  toEntry(resolved, verified.account()));
+            });
   }
 
-  private static UserEntry toEntry(ResolvedAccount account) {
-    Entry entry = account.account();
+  private UserEntry toEntry(SessionAccount account) {
+    return toEntry(resolver.resolve(account.entry()), account);
+  }
+
+  private UserEntry toEntry(ResolvedAccount resolved, SessionAccount account) {
+    Entry entry = resolved.account();
+    long remainingNanos = Math.max(0, account.expiresAtNanos() - cached.now());
     return new UserEntry(
-        UserMapper.toUserInfo(account),
+        UserMapper.toUserInfo(resolved),
         Stream.concat(
                 values(entry, ZimbraAttributes.MAIL_ALIAS),
                 values(entry, ZimbraAttributes.OLD_MAIL_ADDRESS))
-            .toList());
+            .toList(),
+        Duration.ofNanos(remainingNanos));
   }
 
   private static Stream<String> values(Entry entry, String attribute) {

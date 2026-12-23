@@ -68,6 +68,8 @@ public class LdapDirectory {
       List.of(ZimbraAttributes.AUTH_TOKENS, ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
   public static final List<String> ACCOUNT_SESSION_ATTRIBUTES =
       concat(ACCOUNT_MYSELF_ATTRIBUTES, ACCOUNT_TOKEN_ATTRIBUTES);
+  public static final List<String> ACCOUNT_ATTRIBUTES =
+      concat(ACCOUNT_INFO_ATTRIBUTES, ACCOUNT_SESSION_ATTRIBUTES);
   static final List<String> COS_ATTRIBUTES =
       concat(
           List.of(ZimbraAttributes.ID, ZimbraAttributes.PREF_LOCALE, ZimbraAttributes.LOCALE),
@@ -86,21 +88,21 @@ public class LdapDirectory {
     this.baseDn = baseDn;
   }
 
-  public Optional<Entry> accountById(String id, List<String> attributes) {
+  public Optional<Entry> accountById(String id) {
     return searchOne(
         Filter.createANDFilter(
             Filter.createEqualityFilter(ZimbraAttributes.ID, id), accountClass()),
-        attributes);
+        ACCOUNT_ATTRIBUTES);
   }
 
-  public List<Entry> accountsByIds(Collection<String> ids, List<String> attributes) {
+  public List<Entry> accountsByIds(Collection<String> ids) {
     if (ids.isEmpty()) {
       return List.of();
     }
     Filter anyId =
         Filter.createORFilter(
             ids.stream().map(id -> Filter.createEqualityFilter(ZimbraAttributes.ID, id)).toList());
-    return search(Filter.createANDFilter(anyId, accountClass()), attributes, ids.size());
+    return search(Filter.createANDFilter(anyId, accountClass()), ACCOUNT_ATTRIBUTES, ids.size());
   }
 
   public Optional<Entry> domainByName(String name) {
@@ -152,13 +154,13 @@ public class LdapDirectory {
         .orElseThrow(() -> new DirectoryException("Global config entry not found", null));
   }
 
-  Optional<Entry> accountByAddress(String address, List<String> attributes) {
+  Optional<Entry> accountByAddress(String address) {
     Filter byAddress =
         Filter.createORFilter(
             Filter.createEqualityFilter(ZimbraAttributes.MAIL_DELIVERY_ADDRESS, address),
             Filter.createEqualityFilter(ZimbraAttributes.MAIL_ALIAS, address),
             Filter.createEqualityFilter(ZimbraAttributes.OLD_MAIL_ADDRESS, address));
-    return searchOne(Filter.createANDFilter(byAddress, accountClass()), attributes);
+    return searchOne(Filter.createANDFilter(byAddress, accountClass()), ACCOUNT_ATTRIBUTES);
   }
 
   static String toAsciiDomain(String domain) {

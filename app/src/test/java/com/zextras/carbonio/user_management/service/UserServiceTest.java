@@ -27,6 +27,7 @@ import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.AuthenticatedUser;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,7 +52,7 @@ class UserServiceTest {
   }
 
   private static UserEntry entry(UserInfo info) {
-    return new UserEntry(info, List.of());
+    return new UserEntry(info, List.of(), Duration.ofMinutes(15));
   }
 
   private static List<UserEntry> entries(UserInfo... infos) {
@@ -92,7 +93,8 @@ class UserServiceTest {
   }
 
   private AuthenticatedUser sampleAuthenticated() {
-    return new AuthenticatedUser(sampleMyself(), 3_600_000L);
+    return new AuthenticatedUser(
+        sampleMyself(), 3_600_000L, entry(sampleUserInfo()));
   }
 
   @Nested
@@ -122,14 +124,32 @@ class UserServiceTest {
     }
 
     @Test
-    void cacheHit_warmsUserInfoIfAbsent() {
+    void cacheHit_doesNotRebuildUserInfoFromTheOlderMyselfEntry() {
       UserMyself myself = sampleMyself();
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
 
       userService.getUserMyself("token-1", false);
 
-      verify(userInfoCache).put(any(UserInfo.class));
+      verifyNoInteractions(directory);
+      verify(userInfoCache, never()).put(any(UserInfo.class));
+      verify(userInfoCache, never()).put(any(), any(), any());
+    }
+
+    @Test
+    void directoryLoad_warmsUserInfoWithAliasesForTheRemainingTtlOfTheAccount() {
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      UserEntry source =
+          new UserEntry(
+              sampleUserInfo(), List.of("alias@example.com", "old@example.com"), Duration.ofSeconds(42));
+      when(directory.byToken("token-1"))
+          .thenReturn(Optional.of(new AuthenticatedUser(sampleMyself(), 3_600_000L, source)));
+      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
+
+      userService.getUserMyself("token-1", false);
+
+      verify(userInfoCache)
+          .put(sampleUserInfo(), List.of("alias@example.com", "old@example.com"), Duration.ofSeconds(42));
     }
 
     @Test
@@ -294,7 +314,7 @@ class UserServiceTest {
       assertThat(result.get().userId()).isEqualTo("user-1");
       assertThat(result.get().cosId()).isEqualTo("cos-1");
       assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class), any());
+      verify(userInfoCache).put(any(UserInfo.class), any(), any());
     }
 
     @Test
@@ -305,7 +325,7 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserById("user-1");
 
       assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any(), any());
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
   }
 
@@ -340,7 +360,7 @@ class UserServiceTest {
 
       assertThatThrownBy(() -> userService.getUserById("user-1"))
           .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any(), any());
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
 
     @Test
@@ -351,7 +371,7 @@ class UserServiceTest {
 
       assertThatThrownBy(() -> userService.getUserByEmail("user@example.com"))
           .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any(), any());
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
 
     @Test
@@ -400,7 +420,7 @@ class UserServiceTest {
       assertThat(result.get().email()).isEqualTo("user@example.com");
       assertThat(result.get().cosId()).isEqualTo("cos-1");
       assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class), any());
+      verify(userInfoCache).put(any(UserInfo.class), any(), any());
     }
 
     @Test
@@ -411,7 +431,7 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
 
       assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any(), any());
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
   }
 
@@ -443,7 +463,9 @@ class UserServiceTest {
           .thenReturn(
               Optional.of(
                   new UserEntry(
-                      sampleUserInfo(), List.of("alias@example.com", "old@example.com"))));
+                      sampleUserInfo(),
+                      List.of("alias@example.com", "old@example.com"),
+                      Duration.ofMinutes(15))));
 
       assertThat(service.getUserByEmail("ALIAS@example.com")).contains(sampleUserInfo());
       assertThat(service.getUserByEmail("old@Example.com")).contains(sampleUserInfo());
@@ -511,7 +533,7 @@ class UserServiceTest {
 
       assertThatThrownBy(() -> userService.getUsers(List.of("user-1")))
           .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any(), any());
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
 
     @Test

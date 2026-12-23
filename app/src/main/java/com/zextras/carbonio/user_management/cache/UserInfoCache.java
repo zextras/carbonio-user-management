@@ -91,6 +91,13 @@ public class UserInfoCache {
   }
 
   public void put(UserInfo userInfo, Collection<String> aliases) {
+    put(userInfo, aliases, Duration.ofSeconds(settings.ttlSeconds()));
+  }
+
+  public void put(UserInfo userInfo, Collection<String> aliases, Duration ttl) {
+    if (ttl.isZero() || ttl.isNegative()) {
+      return;
+    }
     Set<String> addresses = new HashSet<>();
     if (userInfo.email() != null) {
       addresses.add(lower(userInfo.email()));
@@ -103,7 +110,7 @@ public class UserInfoCache {
         .put(
             userInfo.userId(),
             new Cached(userInfo, Set.copyOf(addresses)),
-            Duration.ofSeconds(settings.ttlSeconds()));
+            ttl);
     addresses.forEach(address -> addressToUserId.put(address, userInfo.userId()));
   }
 

@@ -69,7 +69,7 @@ class UserServiceCoalesceTest {
               apiCallCount.incrementAndGet();
               apiStarted.countDown();
               apiProceed.await(10, TimeUnit.SECONDS);
-              return Optional.of(new UserEntry(response, List.of()));
+              return Optional.of(new UserEntry(response, List.of(), Duration.ofMinutes(15)));
             });
 
     // Launch first call
@@ -112,8 +112,8 @@ class UserServiceCoalesceTest {
     UserInfo response2 = userInfo("user-2", "u2@x.com");
 
     AtomicInteger callCount = new AtomicInteger(0);
-    when(directory.byId("user-1")).thenReturn(Optional.of(new UserEntry(response1, List.of())));
-    when(directory.byId("user-2")).thenReturn(Optional.of(new UserEntry(response2, List.of())));
+    when(directory.byId("user-1")).thenReturn(Optional.of(new UserEntry(response1, List.of(), Duration.ofMinutes(15))));
+    when(directory.byId("user-2")).thenReturn(Optional.of(new UserEntry(response2, List.of(), Duration.ofMinutes(15))));
 
     // Launch both calls in parallel
     CompletableFuture<Optional<UserInfo>> call1 =
@@ -149,7 +149,7 @@ class UserServiceCoalesceTest {
               loads.incrementAndGet();
               leaderStarted.countDown();
               release.await(10, TimeUnit.SECONDS);
-              return Optional.of(new UserEntry(userInfo("user-1", "u@x.com"), List.of()));
+              return Optional.of(new UserEntry(userInfo("user-1", "u@x.com"), List.of(), Duration.ofMinutes(15)));
             });
 
     CompletableFuture<Optional<UserInfo>> leader =

@@ -134,7 +134,6 @@ class LdapUserDirectoryTest {
   private static LdapUserDirectory directoryOver(LdapDirectory ldap) {
     CachedDirectory cached = cachedOver(ldap);
     return new LdapUserDirectory(
-        ldap,
         cached,
         new AccountResolver(cached),
         new AuthTokenVerifier(cached, Clock.systemUTC()),
@@ -317,19 +316,19 @@ class LdapUserDirectoryTest {
     }
 
     @Test
-    void accountsAreReadWithOnlyTheAttributesOfTheirUse() throws Exception {
+    void accountsAreReadWithOneProjectionHoldingOnlyTheAttributesUserManagementUses()
+        throws Exception {
       LdapDirectory ldap = new LdapDirectory(server.getConnectionPool(1), BASE);
 
-      Entry info = ldap.accountById(USER_ID, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES).orElseThrow();
-      Entry myself =
-          ldap.accountById(USER_ID, LdapDirectory.ACCOUNT_MYSELF_ATTRIBUTES).orElseThrow();
+      Entry account = ldap.accountById(USER_ID).orElseThrow();
 
-      assertThat(info.hasAttribute("displayName")).isTrue();
-      assertThat(info.hasAttribute("carbonioWscMaxGroupMembers")).isFalse();
-      assertThat(info.hasAttribute("userPassword")).isFalse();
-      assertThat(info.hasAttribute("zimbraAuthTokens")).isFalse();
-      assertThat(myself.hasAttribute("carbonioWscMaxGroupMembers")).isTrue();
-      assertThat(myself.hasAttribute("userPassword")).isFalse();
+      assertThat(account.hasAttribute("displayName")).isTrue();
+      assertThat(account.hasAttribute("carbonioWscMaxGroupMembers")).isTrue();
+      assertThat(account.hasAttribute("zimbraAuthTokens")).isTrue();
+      assertThat(account.hasAttribute("userPassword")).isFalse();
+      assertThat(LdapDirectory.ACCOUNT_ATTRIBUTES)
+          .containsAll(LdapDirectory.ACCOUNT_INFO_ATTRIBUTES)
+          .containsAll(LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES);
     }
 
     @Test
@@ -359,7 +358,7 @@ class LdapUserDirectoryTest {
       return UserMapper.toUserMyself(
           new AccountResolver(cached)
               .resolve(
-                  ldap().accountById(id, LdapDirectory.ACCOUNT_MYSELF_ATTRIBUTES).orElseThrow()),
+                  ldap().accountById(id).orElseThrow()),
           cached::serverByName);
     }
 

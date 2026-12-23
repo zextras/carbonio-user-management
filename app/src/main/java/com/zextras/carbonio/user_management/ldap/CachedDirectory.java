@@ -5,10 +5,15 @@ import static com.zextras.carbonio.user_management.UserManagementServiceConfig.L
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
+import com.zextras.carbonio.user_management.cache.AddressIndexedCache;
 import com.zextras.carbonio.user_management.cache.CacheSettings;
 import com.zextras.carbonio.user_management.cache.TtlCache;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -28,7 +33,8 @@ public class CachedDirectory {
   private final TtlCache<String, Optional<Entry>> domainsById;
   private final TtlCache<String, Optional<Entry>> servers;
   private final TtlCache<String, Entry> config;
-  private final TtlCache<String, SessionAccount> sessionAccounts;
+  private final AddressIndexedCache<SessionAccount> accounts;
+  private final CacheSettings settings;
   private final Ticker ticker;
   private final Object configLock = new Object();
   private ConfigRead configInFlight;
@@ -45,7 +51,8 @@ public class CachedDirectory {
     this.domainsById = new TtlCache<>(settings, ticker);
     this.servers = new TtlCache<>(settings, ticker);
     this.config = new TtlCache<>(settings, ticker);
-    this.sessionAccounts = new TtlCache<>(settings, ticker);
+    this.accounts = new AddressIndexedCache<>(settings, ticker, CachedDirectory::addressesOf);
+    this.settings = settings;
   }
 
   public Optional<Entry> cosById(String id) {
@@ -152,32 +159,71 @@ public class CachedDirectory {
     }
   }
 
-  public Optional<SessionAccount> sessionAccount(String id) {
+  public Optional<SessionAccount> accountById(String id) {
     return Optional.ofNullable(
-        sessionAccounts.get(
+        accounts.get(
             id,
             key ->
                 directory
-                    .accountById(key, LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES)
-                    .map(entry -> new SessionAccount(entry, null))
+                    .accountById(key)
+                    .map(entry -> newSessionAccount(entry, null))
                     .orElse(null)));
+  }
+
+  public List<SessionAccount> accountsByIds(Collection<String> ids) {
+    List<SessionAccount> found = new ArrayList<>();
+    List<String> missing = new ArrayList<>();
+    for (String id : ids) {
+      accounts.getById(id).ifPresentOrElse(found::add, () -> missing.add(id));
+    }
+    if (!missing.isEmpty()) {
+      for (Entry entry : directory.accountsByIds(missing)) {
+        SessionAccount account = newSessionAccount(entry, null);
+        accounts.put(accountId(entry), account);
+        found.add(account);
+      }
+    }
+    return found;
   }
 
   public Optional<SessionAccount> reloadSessionAccount(
       String id, Integer reloadedForValidityValue) {
     Optional<SessionAccount> fresh =
-        directory
-            .accountById(id, LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES)
-            .map(entry -> new SessionAccount(entry, reloadedForValidityValue));
+        directory.accountById(id).map(entry -> newSessionAccount(entry, reloadedForValidityValue));
     if (fresh.isPresent()) {
-      sessionAccounts.put(id, fresh.get());
+      accounts.put(id, fresh.get());
     } else {
-      sessionAccounts.invalidate(id);
+      accounts.invalidate(id);
     }
     return fresh;
   }
 
-  public record SessionAccount(Entry entry, Integer highestValidityReloadedFor) {}
+  public record SessionAccount(
+      Entry entry, Integer highestValidityReloadedFor, long expiresAtNanos) {}
+
+  private SessionAccount newSessionAccount(Entry entry, Integer reloadedForValidityValue) {
+    return new SessionAccount(
+        entry,
+        reloadedForValidityValue,
+        ticker.read() + TimeUnit.SECONDS.toNanos(settings.ttlSeconds()));
+  }
+
+  private static String accountId(Entry entry) {
+    return entry.getAttributeValue(ZimbraAttributes.ID);
+  }
+
+  private static List<String> addressesOf(SessionAccount account) {
+    Entry entry = account.entry();
+    List<String> addresses = new ArrayList<>();
+    addresses.add(AccountResolver.accountName(entry));
+    for (String attribute : List.of(ZimbraAttributes.MAIL_ALIAS, ZimbraAttributes.OLD_MAIL_ADDRESS)) {
+      String[] values = entry.getAttributeValues(attribute);
+      if (values != null) {
+        addresses.addAll(Arrays.asList(values));
+      }
+    }
+    return addresses;
+  }
 
   public String fixupAddress(String email) {
     String address = email.trim();
@@ -192,14 +238,27 @@ public class CachedDirectory {
     return address.substring(0, at + 1) + LdapDirectory.toAsciiDomain(address.substring(at + 1));
   }
 
-  public Optional<Entry> accountByAddress(String address) {
-    Optional<Entry> account =
-        directory.accountByAddress(address, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES);
+  public Optional<SessionAccount> accountByAddress(String address) {
+    Optional<SessionAccount> account = accountByAddressInternal(address);
     if (account.isPresent()) {
       return account;
     }
-    return addressInAliasTarget(address)
-        .flatMap(alias -> directory.accountByAddress(alias, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES));
+    return addressInAliasTarget(address).flatMap(this::accountByAddressInternal);
+  }
+
+  private Optional<SessionAccount> accountByAddressInternal(String address) {
+    Optional<SessionAccount> cached = accounts.getByAddress(address);
+    if (cached.isPresent()) {
+      return cached;
+    }
+    return directory
+        .accountByAddress(address)
+        .map(
+            entry -> {
+              SessionAccount account = newSessionAccount(entry, null);
+              accounts.put(accountId(entry), account);
+              return account;
+            });
   }
 
   private Optional<String> addressInAliasTarget(String address) {

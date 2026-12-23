@@ -47,13 +47,13 @@ class LdapDirectoryTest {
 
   @Test
   void aSingleMatchIsReturned() {
-    assertThat(directory.accountById("id-1", List.of("zimbraId"))).isPresent();
-    assertThat(directory.accountById("missing", List.of("zimbraId"))).isEmpty();
+    assertThat(directory.accountById("id-1")).isPresent();
+    assertThat(directory.accountById("missing")).isEmpty();
   }
 
   @Test
   void twoEntriesWithTheSameIdAreAnError() {
-    assertThatThrownBy(() -> directory.accountById("id-dup", List.of("zimbraId")))
+    assertThatThrownBy(() -> directory.accountById("id-dup"))
         .isInstanceOf(AmbiguousMatchException.class);
   }
 
@@ -61,25 +61,25 @@ class LdapDirectoryTest {
   void twoEntriesWithTheSameAddressAreAnError() throws Exception {
     account("twin-c", "id-3", "a@example.com");
 
-    assertThatThrownBy(() -> directory.accountByAddress("a@example.com", List.of("zimbraId")))
+    assertThatThrownBy(() -> directory.accountByAddress("a@example.com"))
         .isInstanceOf(AmbiguousMatchException.class);
   }
 
   @Test
   void aBatchReturnsOneEntryPerRequestedId() {
-    assertThat(directory.accountsByIds(List.of("id-1", "id-2", "absent"), List.of("zimbraId")))
+    assertThat(directory.accountsByIds(List.of("id-1", "id-2", "absent")))
         .hasSize(2);
   }
 
   @Test
   void aBatchMatchingMoreEntriesThanIdsIsAnError() {
     assertThatThrownBy(
-            () -> directory.accountsByIds(List.of("id-1", "id-dup"), List.of("zimbraId")))
+            () -> directory.accountsByIds(List.of("id-1", "id-dup")))
         .isInstanceOf(AmbiguousMatchException.class);
   }
 
   @Test
   void aBatchOfTheSameCountAsMatchesIsNotAnError() {
-    assertThat(directory.accountsByIds(List.of("id-1", "id-2"), List.of("zimbraId"))).hasSize(2);
+    assertThat(directory.accountsByIds(List.of("id-1", "id-2"))).hasSize(2);
   }
 }
