@@ -7,6 +7,7 @@ package com.zextras.carbonio.user_management.rest;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.AUTH_TOKEN_KEY;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.MAX_BATCH_USER_IDS;
 
+import com.zextras.carbonio.user_management.ldap.AmbiguousMatchException;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.rest.dto.MyselfDto;
 import com.zextras.carbonio.user_management.rest.dto.UserInfoDto;
@@ -35,7 +36,8 @@ import org.slf4j.LoggerFactory;
  * straight off the method signature, no {@code @APIResponse}/{@code @Schema} annotations needed.
  * Every method follows the same shape: a typed {@code RestResponse.ok(...)} on success and a
  * bodiless {@code RestResponse.status(...)} for the non-2xx cases - nothing is ever thrown, and no
- * response ever carries an ad hoc error entity. A directory failure is a 424, never a 401 or 404.
+ * response ever carries an ad hoc error entity. A directory failure is a 424, never a 401 or 404;
+ * duplicate directory entries for one key are a 500.
  */
 @Path("/internal/users")
 @Produces(MediaType.APPLICATION_JSON)
@@ -118,8 +120,15 @@ public class UserResource {
     try {
       return action.get();
     } catch (DirectoryException e) {
-      logger.error("Directory failure", e);
+      logger.error(
+          "Directory failure: {} (cause: {})",
+          e.getMessage(),
+          e.getCause() == null ? "none" : e.getCause().getMessage());
+      logger.debug("Directory failure", e);
       return RestResponse.status(StatusCodes.FAILED_DEPENDENCY);
+    } catch (AmbiguousMatchException e) {
+      logger.error("Ambiguous directory data: {}", e.getMessage());
+      return RestResponse.status(Response.Status.INTERNAL_SERVER_ERROR);
     }
   }
 }

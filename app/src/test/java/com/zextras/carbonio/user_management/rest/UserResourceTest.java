@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.zextras.carbonio.user_management.ldap.AmbiguousMatchException;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
@@ -238,6 +239,15 @@ class UserResourceTest {
       RestResponse<UserInfoDto> response = resource.getById("user-1");
 
       assertThat(response.getStatus()).isEqualTo(424);
+    }
+
+    @Test
+    void returns500WhenTheDirectoryHoldsDuplicateEntries() {
+      when(userService.getUserById("user-1")).thenThrow(new AmbiguousMatchException("two"));
+
+      RestResponse<UserInfoDto> response = resource.getById("user-1");
+
+      assertThat(response.getStatus()).isEqualTo(500);
     }
   }
 

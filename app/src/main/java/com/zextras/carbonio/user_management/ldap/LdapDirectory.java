@@ -7,8 +7,9 @@ import com.unboundid.ldap.sdk.Filter;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.LDAPInterface;
+import com.unboundid.ldap.sdk.LDAPSearchException;
+import com.unboundid.ldap.sdk.ResultCode;
 import com.unboundid.ldap.sdk.SearchRequest;
-import com.unboundid.ldap.sdk.SearchResultEntry;
 import com.unboundid.ldap.sdk.SearchScope;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
@@ -99,7 +100,7 @@ public class LdapDirectory {
     Filter anyId =
         Filter.createORFilter(
             ids.stream().map(id -> Filter.createEqualityFilter(ZimbraAttributes.ID, id)).toList());
-    return search(Filter.createANDFilter(anyId, accountClass()), attributes);
+    return search(Filter.createANDFilter(anyId, accountClass()), attributes, ids.size());
   }
 
   public Optional<Entry> domainByName(String name) {
@@ -189,19 +190,25 @@ public class LdapDirectory {
   }
 
   private Optional<Entry> searchOne(Filter filter, List<String> attributes) {
-    return search(filter, attributes).stream().findFirst();
+    List<Entry> entries = search(filter, attributes, 2);
+    if (entries.size() > 1) {
+      throw new AmbiguousMatchException("More than one entry matches " + filter);
+    }
+    return entries.stream().findFirst();
   }
 
-  private List<Entry> search(Filter filter, List<String> attributes) {
+  private List<Entry> search(Filter filter, List<String> attributes, int sizeLimit) {
     try {
       SearchRequest request =
           new SearchRequest(baseDn, SearchScope.SUB, filter, attributes.toArray(String[]::new));
       request.setTimeLimitSeconds(LDAP_SEARCH_TIME_LIMIT_SECONDS);
-      return ldap.search(request).getSearchEntries()
-          .stream()
-          .map(SearchResultEntry.class::cast)
-          .map(Entry.class::cast)
-          .toList();
+      request.setSizeLimit(sizeLimit);
+      return ldap.search(request).getSearchEntries().stream().map(Entry.class::cast).toList();
+    } catch (LDAPSearchException e) {
+      if (e.getResultCode() == ResultCode.SIZE_LIMIT_EXCEEDED) {
+        throw new AmbiguousMatchException("More than " + sizeLimit + " entries match " + filter);
+      }
+      throw new DirectoryException("LDAP search failed: " + filter, e);
     } catch (LDAPException e) {
       throw new DirectoryException("LDAP search failed: " + filter, e);
     }
