@@ -12,6 +12,7 @@ import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.ResultCode;
 import com.unboundid.ldap.sdk.SearchScope;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -70,7 +71,7 @@ class LdapPoolBehaviorTest {
     server.shutDown(true);
   }
 
-  private LDAPConnectionPool pool(int max, long responseTimeoutMillis, long maxWaitMillis)
+  private LDAPConnectionPool pool(int size, long responseTimeoutMillis, long maxWaitMillis)
       throws LDAPException {
     pool =
         LdapConnectionPoolProducer.newPool(
@@ -78,8 +79,7 @@ class LdapPoolBehaviorTest {
             BIND_DN,
             "secret",
             false,
-            1,
-            max,
+            size,
             responseTimeoutMillis,
             maxWaitMillis);
     return pool;
@@ -87,22 +87,26 @@ class LdapPoolBehaviorTest {
 
   @Test
   void exhaustedPoolWaitsThenFailsWithoutOpeningAnotherConnection() throws Exception {
-    LdapDirectory directory = new LdapDirectory(pool(1, 10_000, 300), BASE);
+    int size = 2;
+    LdapDirectory directory = new LdapDirectory(pool(size, 10_000, 300), BASE);
     holdSearches = new CountDownLatch(1);
-    CompletableFuture<Object> busy =
-        CompletableFuture.supplyAsync(() -> directory.accountById("busy"));
-    waitUntil(() -> searches.get() == 1);
+    List<CompletableFuture<?>> busy =
+        List.of(
+            CompletableFuture.supplyAsync(() -> directory.accountById("busy-1")),
+            CompletableFuture.supplyAsync(() -> directory.accountById("busy-2")));
+    waitUntil(() -> searches.get() == size);
 
     long start = System.nanoTime();
-    assertThatThrownBy(() -> directory.accountById("second"))
-        .isInstanceOf(DirectoryException.class);
+    assertThatThrownBy(() -> directory.accountById("third")).isInstanceOf(DirectoryException.class);
     long waitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 
     assertThat(waitedMillis).isGreaterThanOrEqualTo(250).isLessThan(5_000);
-    assertThat(binds.get()).isEqualTo(1);
-    assertThat(searches.get()).isEqualTo(1);
+    assertThat(binds.get()).isEqualTo(size);
+    assertThat(searches.get()).isEqualTo(size);
     holdSearches.countDown();
-    busy.get(10, TimeUnit.SECONDS);
+    for (CompletableFuture<?> call : busy) {
+      call.get(10, TimeUnit.SECONDS);
+    }
   }
 
   @Test

@@ -116,15 +116,15 @@ class LdapConnectionPoolProducerTest {
   }
 
   @Test
-  void aDifferentMasterUrlGetsItsOwnSmallPoolWithTheSameOptions() throws Exception {
+  void aDifferentMasterUrlGetsItsOwnPoolOfOneConnectionWithTheSameOptions() throws Exception {
     LdapConnectionPoolProducer producer =
         producerWithUrls("ldap://127.0.0.1:1", "ldap://127.0.0.1:2");
     LDAPConnectionPool main = producer.ldapConnectionPool();
     LDAPConnectionPool master = producer.ldapMasterConnectionPool(main);
     try {
       assertThat(master).isNotSameAs(main);
-      assertThat(main.getMaximumAvailableConnections()).isEqualTo(20);
-      assertThat(master.getMaximumAvailableConnections()).isEqualTo(2);
+      assertThat(main.getMaximumAvailableConnections()).isEqualTo(5);
+      assertThat(master.getMaximumAvailableConnections()).isEqualTo(1);
       for (LDAPConnectionPool pool : new LDAPConnectionPool[] {main, master}) {
         assertThat(pool.getCreateIfNecessary()).isFalse();
         assertThat(pool.getMaxWaitTimeMillis()).isEqualTo(10_000);
