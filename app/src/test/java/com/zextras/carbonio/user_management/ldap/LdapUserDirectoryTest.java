@@ -2,12 +2,12 @@ package com.zextras.carbonio.user_management.ldap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
-import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.auth.AuthTokenVerifier;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.record.UserInfo;
@@ -191,8 +191,7 @@ class LdapUserDirectoryTest {
           "uid=explicit," + BASE,
           new Modification(ModificationType.REPLACE, "zimbraCOSId", "missing-cos"));
 
-      assertThat(byId(EXPLICIT_COS_USER_ID).orElseThrow().cosId())
-          .isEqualTo("missing-cos");
+      assertThat(byId(EXPLICIT_COS_USER_ID).orElseThrow().cosId()).isEqualTo("missing-cos");
     }
 
     @Test
@@ -231,8 +230,7 @@ class LdapUserDirectoryTest {
           new Modification(
               ModificationType.ADD, "zimbraPublicServiceHostname", "global.example.com"));
 
-      assertThat(byId(USER_ID).orElseThrow().domain())
-          .isEqualTo("https://global.example.com");
+      assertThat(byId(USER_ID).orElseThrow().domain()).isEqualTo("https://global.example.com");
     }
 
     @Test
@@ -246,18 +244,12 @@ class LdapUserDirectoryTest {
 
     @Test
     void findsByPrimaryAliasAndOldAddressIgnoringCase() {
-      assertThat(byEmail("user@example.com"))
-          .get()
-          .extracting(UserInfo::userId)
-          .isEqualTo(USER_ID);
+      assertThat(byEmail("user@example.com")).get().extracting(UserInfo::userId).isEqualTo(USER_ID);
       assertThat(byEmail("ALIAS@example.com"))
           .get()
           .extracting(UserInfo::userId)
           .isEqualTo(USER_ID);
-      assertThat(byEmail("old@example.com"))
-          .get()
-          .extracting(UserInfo::userId)
-          .isEqualTo(USER_ID);
+      assertThat(byEmail("old@example.com")).get().extracting(UserInfo::userId).isEqualTo(USER_ID);
     }
 
     @Test

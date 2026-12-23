@@ -78,7 +78,8 @@ public class CachedDirectory {
                     .orElse(null)));
   }
 
-  public Optional<SessionAccount> reloadSessionAccount(String id, Integer reloadedForValidityValue) {
+  public Optional<SessionAccount> reloadSessionAccount(
+      String id, Integer reloadedForValidityValue) {
     Optional<SessionAccount> fresh =
         directory
             .accountById(id, LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES)
@@ -113,8 +114,7 @@ public class CachedDirectory {
       return account;
     }
     return addressInAliasTarget(address)
-        .flatMap(
-            alias -> directory.accountByAddress(alias, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES));
+        .flatMap(alias -> directory.accountByAddress(alias, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES));
   }
 
   private Optional<String> addressInAliasTarget(String address) {

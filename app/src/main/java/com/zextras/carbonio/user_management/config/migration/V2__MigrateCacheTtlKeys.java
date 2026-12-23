@@ -28,8 +28,10 @@ public class V2__MigrateCacheTtlKeys extends ConfigMigration {
   @Override
   protected Map<String, BiConsumer<String, String>> applicationMigrations() {
     return Map.of(
-        PREFIX + "cache/userinfo-ttl", this::renameToTtl,
-        PREFIX + "cache/usermyself-ttl", (key, value) -> {});
+        PREFIX + "cache/userinfo-ttl",
+        this::renameToTtl,
+        PREFIX + "cache/usermyself-ttl",
+        (key, value) -> {});
   }
 
   private void renameToTtl(String key, String value) {

@@ -11,8 +11,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ConfigKey;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
+import com.zextras.carbonio.quarkus.extensions.bootstrap.ConfigKey;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,8 +62,7 @@ class CacheSettingsTest {
     }
 
     assertThat(properties.getProperty("application-config.cache.ttl")).isEqualTo("900");
-    assertThat(properties.getProperty("application-config.cache.max-entries"))
-        .isEqualTo("100000");
+    assertThat(properties.getProperty("application-config.cache.max-entries")).isEqualTo("100000");
     assertThat(properties.stringPropertyNames())
         .noneMatch(name -> name.contains("userinfo-ttl") || name.contains("usermyself-ttl"));
   }

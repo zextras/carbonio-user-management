@@ -103,7 +103,8 @@ class UserInfoCacheTest {
   @Test
   void holdsAtMostTheConfiguredNumberOfEntries() {
     UserInfoCache small =
-        new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, currentTime::get), currentTime::get);
+        new UserInfoCache(
+            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, currentTime::get), currentTime::get);
     for (int i = 0; i < 10; i++) {
       small.put(sampleUser("user-" + i, "user" + i + "@example.com"));
     }
@@ -231,7 +232,9 @@ class UserInfoCacheTest {
         new UserInfoCache(
             TestCacheSettings.of(DEFAULT_TTL_SECONDS, 1, currentTime::get), currentTime::get);
     for (int i = 0; i < 10; i++) {
-      small.put(sampleUser("user-" + i, "user" + i + "@example.com"), List.of("alias" + i + "@example.com"));
+      small.put(
+          sampleUser("user-" + i, "user" + i + "@example.com"),
+          List.of("alias" + i + "@example.com"));
     }
 
     for (int i = 0; i < 10; i++) {

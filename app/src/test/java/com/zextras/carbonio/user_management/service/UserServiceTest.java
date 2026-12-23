@@ -149,7 +149,8 @@ class UserServiceTest {
     void directorySuccess_cachesResultAndReturnsMyself() throws Exception {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
 
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenReturn(Optional.of(sampleAuthenticated()));
       when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
 
@@ -190,7 +191,8 @@ class UserServiceTest {
     @Test
     void bypassCache_ignoresCachedEntryAndRevalidatesAgainstDirectory() throws Exception {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenReturn(Optional.of(sampleAuthenticated()));
       when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
 
@@ -205,7 +207,8 @@ class UserServiceTest {
     @Test
     void bypassCache_stillWritesFreshResultBackToCache() throws Exception {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenReturn(Optional.of(sampleAuthenticated()));
       when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
 
@@ -244,7 +247,8 @@ class UserServiceTest {
     @Test
     void secondCallHitsTheCache_thirdCallBypassesAndHitsDirectoryAgain() throws Exception {
       UserService service = serviceWithRealCache();
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenReturn(Optional.of(sampleAuthenticated()));
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
 
       service.getUserMyself("token-1", false); // cold: directory hit #1
@@ -258,7 +262,8 @@ class UserServiceTest {
     @Test
     void bypassRefreshesTheEntryInsteadOfDisablingTheCache() throws Exception {
       UserService service = serviceWithRealCache();
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenReturn(Optional.of(sampleAuthenticated()));
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
 
       service.getUserMyself("token-1", true); // bypass on a cold cache: directory hit #1
@@ -337,7 +342,8 @@ class UserServiceTest {
     @Test
     void getUserMyself_propagatesDirectoryException() {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenThrow(new DirectoryException("ldap down", null));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenThrow(new DirectoryException("ldap down", null));
 
       assertThatThrownBy(() -> userService.getUserMyself("token-1", false))
           .isInstanceOf(DirectoryException.class);
@@ -347,7 +353,8 @@ class UserServiceTest {
     @Test
     void getUserMyself_bypassPropagatesDirectoryExceptionInsteadOfServingStaleEntry() {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
-      when(directory.byToken(eq("token-1"), anyBoolean())).thenThrow(new DirectoryException("ldap down", null));
+      when(directory.byToken(eq("token-1"), anyBoolean()))
+          .thenThrow(new DirectoryException("ldap down", null));
 
       assertThatThrownBy(() -> userService.getUserMyself("token-1", true))
           .isInstanceOf(DirectoryException.class);
@@ -458,8 +465,7 @@ class UserServiceTest {
     @Test
     void anAliasLoadedOnceServesEveryAddressOfTheAccountFromTheCache() {
       UserService service = serviceWithRealInfoCache();
-      when(directory.normalizeEmail(any()))
-          .thenAnswer(i -> i.<String>getArgument(0).toLowerCase());
+      when(directory.normalizeEmail(any())).thenAnswer(i -> i.<String>getArgument(0).toLowerCase());
       when(directory.byEmail("alias@example.com"))
           .thenReturn(
               Optional.of(

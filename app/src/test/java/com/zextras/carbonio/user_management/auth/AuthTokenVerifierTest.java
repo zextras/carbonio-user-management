@@ -2,11 +2,11 @@ package com.zextras.carbonio.user_management.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
-import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CountingLdap;

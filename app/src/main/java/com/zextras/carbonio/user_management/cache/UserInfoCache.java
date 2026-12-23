@@ -51,7 +51,8 @@ public class UserInfoCache {
             .ticker(ticker)
             .executor(Runnable::run)
             .maximumSize(settings.maxEntries())
-            .expireAfter(Expiry.<String, Cached>creating((k, v) -> Duration.ofNanos(Long.MAX_VALUE)))
+            .expireAfter(
+                Expiry.<String, Cached>creating((k, v) -> Duration.ofNanos(Long.MAX_VALUE)))
             .removalListener(
                 (String key, Cached value, RemovalCause cause) -> {
                   if (key != null && value != null) {

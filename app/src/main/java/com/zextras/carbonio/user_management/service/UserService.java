@@ -72,7 +72,8 @@ public class UserService {
     }
 
     // Coalesce concurrent lookups for the same token
-    Optional<UserMyself> result = coalesce(inflightMyself, token, () -> loadUserMyself(token, bypassCache));
+    Optional<UserMyself> result =
+        coalesce(inflightMyself, token, () -> loadUserMyself(token, bypassCache));
     result.ifPresent(this::safeWarmUserInfoCache);
     return result;
   }

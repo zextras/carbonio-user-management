@@ -228,7 +228,8 @@ class CachedDirectoryTest {
     CachedDirectory directory = cache(TTL_SECONDS, 100);
 
     assertThat(directory.fixupAddress(" user ")).isEqualTo("user@example.com");
-    assertThat(directory.fixupAddress("user@bücher.example")).isEqualTo("user@xn--bcher-kva.example");
+    assertThat(directory.fixupAddress("user@bücher.example"))
+        .isEqualTo("user@xn--bcher-kva.example");
     assertThat(directory.fixupAddress("other")).isEqualTo("other@example.com");
 
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
