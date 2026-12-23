@@ -1,7 +1,5 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_SEARCH_TIME_LIMIT_SECONDS;
-
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Filter;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
@@ -196,14 +194,7 @@ public class LdapDirectory {
 
   private Optional<Entry> entryByDn(String dn, List<String> attributes) {
     try {
-      SearchRequest request =
-          new SearchRequest(
-              dn,
-              SearchScope.BASE,
-              Filter.createPresenceFilter(ZimbraObjectClasses.OBJECT_CLASS),
-              attributes.toArray(String[]::new));
-      request.setTimeLimitSeconds(LDAP_SEARCH_TIME_LIMIT_SECONDS);
-      return Optional.ofNullable(ldap.searchForEntry(request));
+      return Optional.ofNullable(ldap.getEntry(dn, attributes.toArray(String[]::new)));
     } catch (LDAPException e) {
       throw new DirectoryException("LDAP read failed for " + dn, e);
     }
@@ -230,7 +221,6 @@ public class LdapDirectory {
     try {
       SearchRequest request =
           new SearchRequest(baseDn, SearchScope.SUB, filter, attributes.toArray(String[]::new));
-      request.setTimeLimitSeconds(LDAP_SEARCH_TIME_LIMIT_SECONDS);
       request.setSizeLimit(sizeLimit);
       return source.search(request).getSearchEntries().stream().map(Entry.class::cast).toList();
     } catch (LDAPSearchException e) {

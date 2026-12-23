@@ -21,9 +21,6 @@ public final class CountingLdap {
                 (p, method, args) -> {
                   if (method.getName().equals("search") && args[0] instanceof SearchRequest r) {
                     reads.add(r.getFilter().toString());
-                  } else if (method.getName().equals("searchForEntry")
-                      && args[0] instanceof SearchRequest r) {
-                    reads.add(r.getBaseDN());
                   } else if (method.getName().equals("getEntry")) {
                     reads.add(String.valueOf(args[0]));
                   }

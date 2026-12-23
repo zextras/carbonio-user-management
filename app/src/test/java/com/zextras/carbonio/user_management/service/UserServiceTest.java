@@ -47,6 +47,8 @@ class UserServiceTest {
     directory = mock(UserDirectory.class);
     userInfoCache = mock(UserInfoCache.class);
     userMyselfCache = mock(UserMyselfCache.class);
+    when(userInfoCache.isCacheEnabled()).thenReturn(true);
+    when(userMyselfCache.isCacheEnabled()).thenReturn(true);
     when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
     userService = new UserService(directory, userInfoCache, userMyselfCache);
   }
@@ -194,6 +196,19 @@ class UserServiceTest {
     }
 
     @Test
+    void cacheDisabled_directoryResultNotCached() throws Exception {
+      when(userMyselfCache.isCacheEnabled()).thenReturn(false);
+      when(userInfoCache.isCacheEnabled()).thenReturn(false);
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1")).thenReturn(Optional.empty());
+
+      Optional<UserMyself> result = userService.getUserMyself("token-1", false);
+
+      assertThat(result).isEmpty();
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
+    }
+
+    @Test
     void bypassCache_ignoresCachedEntryAndRevalidatesAgainstDirectory() throws Exception {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
       when(directory.byToken("token-1"))
@@ -319,6 +334,18 @@ class UserServiceTest {
 
     @Test
     void directoryMiss_returnsEmpty() throws Exception {
+      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+      when(directory.byId("user-1")).thenReturn(Optional.empty());
+
+      Optional<UserInfo> result = userService.getUserById("user-1");
+
+      assertThat(result).isEmpty();
+      verify(userInfoCache, never()).put(any(), any(), any());
+    }
+
+    @Test
+    void cacheDisabled_directoryResultNotCached() throws Exception {
+      when(userInfoCache.isCacheEnabled()).thenReturn(false);
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(directory.byId("user-1")).thenReturn(Optional.empty());
 

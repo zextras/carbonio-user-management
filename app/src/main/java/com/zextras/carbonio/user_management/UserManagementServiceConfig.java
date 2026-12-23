@@ -43,9 +43,8 @@ public final class UserManagementServiceConfig {
     @ConfigKey(
         description =
             "Time to live, in seconds, of every cached value (users, COS, domains, servers,"
-                + " global config); a current-user entry never outlives its token; it must be"
-                + " positive: 0, a negative or a non-numeric value is logged as a warning and"
-                + " ignored in favour of the default")
+                + " global config); a current-user entry never outlives its token; 0 or a negative"
+                + " value disables all caches")
     public static final String CACHE_TTL = "cache.ttl";
 
     @ConfigKey(
@@ -72,15 +71,10 @@ public final class UserManagementServiceConfig {
 
   public static final int LDAP_POOL_SIZE = 5;
   public static final int LDAP_MAX_POOL_SIZE = 20;
-  public static final int LDAP_MASTER_POOL_SIZE = 1;
-  public static final int LDAP_MASTER_MAX_POOL_SIZE = 2;
   public static final int LDAP_CONNECT_TIMEOUT_MILLIS = 5_000;
   public static final long LDAP_RESPONSE_TIMEOUT_MILLIS = 10_000;
-  public static final long LDAP_POOL_MAX_WAIT_MILLIS = 10_000;
   public static final long LDAP_WAIT_BUDGET_MILLIS =
-      LDAP_POOL_MAX_WAIT_MILLIS + LDAP_RESPONSE_TIMEOUT_MILLIS + 2_000;
-  public static final int LDAP_SEARCH_TIME_LIMIT_SECONDS =
-      (int) ((LDAP_RESPONSE_TIMEOUT_MILLIS + 999) / 1000);
+      LDAP_CONNECT_TIMEOUT_MILLIS + LDAP_RESPONSE_TIMEOUT_MILLIS + 2_000;
 
   public static final String AUTH_TOKEN_KEY = "ZM_AUTH_TOKEN";
 

@@ -157,6 +157,27 @@ class UserInfoCacheTest {
   }
 
   @Test
+  void isCacheEnabled_returnsTrueWhenTtlPositive() {
+    assertThat(cache.isCacheEnabled()).isTrue();
+  }
+
+  @Test
+  void isCacheEnabled_returnsFalseWhenTtlZero() {
+    UserInfoCache zeroCache =
+        new UserInfoCache(TestCacheSettings.of(0, currentTime::get), currentTime::get);
+
+    assertThat(zeroCache.isCacheEnabled()).isFalse();
+  }
+
+  @Test
+  void isCacheEnabled_returnsFalseWhenTtlNegative() {
+    UserInfoCache negative =
+        new UserInfoCache(TestCacheSettings.of(-1, currentTime::get), currentTime::get);
+
+    assertThat(negative.isCacheEnabled()).isFalse();
+  }
+
+  @Test
   void customTtlOverridesDefault() {
     long customTtlSeconds = 21600;
     UserInfoCache customCache =

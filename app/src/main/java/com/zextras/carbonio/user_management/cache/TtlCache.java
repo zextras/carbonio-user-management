@@ -28,6 +28,9 @@ public final class TtlCache<K, V> {
   }
 
   public V get(K key, Function<K, V> loader) {
+    if (!settings.enabled()) {
+      return loader.apply(key);
+    }
     return cache.get(key, loader);
   }
 
@@ -40,6 +43,8 @@ public final class TtlCache<K, V> {
   }
 
   public void put(K key, V value) {
-    cache.put(key, value);
+    if (settings.enabled()) {
+      cache.put(key, value);
+    }
   }
 }

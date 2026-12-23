@@ -1,10 +1,7 @@
 package com.zextras.carbonio.user_management.ldap;
 
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_CONNECT_TIMEOUT_MILLIS;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_MAX_POOL_SIZE;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MAX_POOL_SIZE;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_MAX_WAIT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_RESPONSE_TIMEOUT_MILLIS;
 
@@ -62,31 +59,14 @@ public class LdapConnectionPoolProducer {
     boolean startTls = startTls(urls);
 
     logger.info("Connecting to LDAP at {} as {} (StartTLS: {})", urls, bindDn, startTls);
-    return newPool(
-        urls,
-        bindDn,
-        bindPassword,
-        startTls,
-        LDAP_POOL_SIZE,
-        LDAP_MAX_POOL_SIZE,
-        LDAP_RESPONSE_TIMEOUT_MILLIS,
-        LDAP_POOL_MAX_WAIT_MILLIS);
+    return newPool(urls, bindDn, bindPassword, startTls);
   }
 
   static LDAPConnectionPool newPool(
-      String urls,
-      String bindDn,
-      String bindPassword,
-      boolean startTls,
-      int initialConnections,
-      int maxConnections,
-      long responseTimeoutMillis,
-      long maxWaitMillis)
-      throws LDAPException {
+      String urls, String bindDn, String bindPassword, boolean startTls) throws LDAPException {
     LDAPConnectionOptions options = new LDAPConnectionOptions();
     options.setConnectTimeoutMillis(LDAP_CONNECT_TIMEOUT_MILLIS);
-    options.setResponseTimeoutMillis(responseTimeoutMillis);
-    options.setAbandonOnTimeout(true);
+    options.setResponseTimeoutMillis(LDAP_RESPONSE_TIMEOUT_MILLIS);
     PostConnectProcessor postConnect =
         startTls ? new StartTLSPostConnectProcessor(LdapServers.sslContext()) : null;
 
@@ -94,14 +74,11 @@ public class LdapConnectionPoolProducer {
         new LDAPConnectionPool(
             LdapServers.from(urls, options),
             new SimpleBindRequest(bindDn, bindPassword),
-            initialConnections,
-            maxConnections,
+            LDAP_POOL_SIZE,
+            LDAP_MAX_POOL_SIZE,
             1,
             postConnect,
             false);
-    pool.setCreateIfNecessary(false);
-    pool.setMaxWaitTimeMillis(maxWaitMillis);
-    pool.setHealthCheck(new ConnectionLossHealthCheck());
     pool.setRetryFailedOperationsDueToInvalidConnections(true);
     return pool;
   }
@@ -127,15 +104,7 @@ public class LdapConnectionPoolProducer {
     boolean startTls = startTls(masterUrls);
 
     logger.info("Connecting to the LDAP master at {} (StartTLS: {})", masterUrls, startTls);
-    return newPool(
-        masterUrls,
-        bindDn,
-        bindPassword,
-        startTls,
-        LDAP_MASTER_POOL_SIZE,
-        LDAP_MASTER_MAX_POOL_SIZE,
-        LDAP_RESPONSE_TIMEOUT_MILLIS,
-        LDAP_POOL_MAX_WAIT_MILLIS);
+    return newPool(masterUrls, bindDn, bindPassword, startTls);
   }
 
   public void close(@Disposes LDAPConnectionPool pool) {

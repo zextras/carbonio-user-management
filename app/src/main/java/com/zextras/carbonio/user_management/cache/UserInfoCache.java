@@ -118,6 +118,10 @@ public class UserInfoCache {
     cache.invalidate(userId);
   }
 
+  public boolean isCacheEnabled() {
+    return settings.enabled();
+  }
+
   void clearAll() {
     cache.invalidateAll();
     addressToUserId.clear();

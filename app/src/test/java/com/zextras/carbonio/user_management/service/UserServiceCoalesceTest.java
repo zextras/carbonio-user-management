@@ -45,6 +45,8 @@ class UserServiceCoalesceTest {
     when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
     userInfoCache = mock(UserInfoCache.class);
     userMyselfCache = mock(UserMyselfCache.class);
+    when(userInfoCache.isCacheEnabled()).thenReturn(true);
+    when(userMyselfCache.isCacheEnabled()).thenReturn(true);
     userService = new UserService(directory, userInfoCache, userMyselfCache);
   }
 

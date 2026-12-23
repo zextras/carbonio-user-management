@@ -188,26 +188,36 @@ class CachedDirectoryTest {
   }
 
   @Test
-  void aNonPositiveTtlKeepsEveryCacheOnTheDefault() {
-    for (long invalid : new long[] {0, -1}) {
-      counting.reset();
-      CachedDirectory directory = cache(invalid, 100);
+  void aZeroTtlDisablesEveryCache() {
+    CachedDirectory directory = cache(0, 100);
 
-      directory.cosById(COS_ID);
-      directory.cosById(COS_ID);
-      directory.cosByName("default");
-      directory.cosByName("default");
-      directory.domainByName("example.com");
-      directory.domainByName("example.com");
-      directory.domainById(DOMAIN_ID);
-      directory.domainById(DOMAIN_ID);
-      directory.serverByName("mbox1.example.com");
-      directory.serverByName("mbox1.example.com");
-      directory.config();
-      directory.config();
+    directory.cosById(COS_ID);
+    directory.cosById(COS_ID);
+    directory.cosByName("default");
+    directory.cosByName("default");
+    directory.domainByName("example.com");
+    directory.domainByName("example.com");
+    directory.domainById(DOMAIN_ID);
+    directory.domainById(DOMAIN_ID);
+    directory.serverByName("mbox1.example.com");
+    directory.serverByName("mbox1.example.com");
+    directory.config();
+    directory.config();
+    now.addAndGet(1);
+    directory.reloadConfig(directory.now());
+    directory.config();
 
-      assertThat(counting.reads()).hasSize(6);
-    }
+    assertThat(counting.reads()).hasSize(14);
+  }
+
+  @Test
+  void aNegativeTtlDisablesTheCaches() {
+    CachedDirectory directory = cache(-1, 100);
+
+    directory.serverByName("mbox1.example.com");
+    directory.serverByName("mbox1.example.com");
+
+    assertThat(counting.reads()).hasSize(2);
   }
 
   @Test
