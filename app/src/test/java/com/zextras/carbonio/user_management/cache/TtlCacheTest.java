@@ -5,7 +5,6 @@
 package com.zextras.carbonio.user_management.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
-
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.zextras.carbonio.user_management.ldap.DirectoryException;

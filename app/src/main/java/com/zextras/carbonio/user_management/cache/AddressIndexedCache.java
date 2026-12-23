@@ -112,7 +112,9 @@ public final class AddressIndexedCache<V> {
   public void put(String id, V value) {
     if (settings.enabled()) {
       flight.forget(id);
-      cache.asMap().compute(id, (k, previous) -> value == null ? null : register(describe(k, value)));
+      cache
+          .asMap()
+          .compute(id, (k, previous) -> value == null ? null : register(describe(k, value)));
     }
   }
 

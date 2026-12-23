@@ -52,7 +52,8 @@ public class CachedDirectory {
     this.domainsById = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
     this.servers = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
     this.config = new TtlCache<>(settings, ticker);
-    this.accounts = new AddressIndexedCache<>(
+    this.accounts =
+        new AddressIndexedCache<>(
             settings, ticker, CachedDirectory::addressesOf, ldapSettings.waitBudget());
     this.settings = settings;
   }
