@@ -65,11 +65,7 @@ public class LdapConnectionPoolProducer {
   }
 
   static LDAPConnectionPool newPool(
-      String urls,
-      String bindDn,
-      String bindPassword,
-      boolean startTls,
-      int size)
+      String urls, String bindDn, String bindPassword, boolean startTls, int size)
       throws LDAPException {
     return newPool(
         urls,
