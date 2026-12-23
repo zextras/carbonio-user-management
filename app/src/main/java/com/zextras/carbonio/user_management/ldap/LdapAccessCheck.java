@@ -27,15 +27,24 @@ public class LdapAccessCheck {
   private static final Logger logger = LoggerFactory.getLogger(LdapAccessCheck.class);
 
   private final LDAPInterface ldap;
+  private final LDAPInterface master;
   private final String bindDn;
 
   @Inject
-  public LdapAccessCheck(LDAPConnectionPool pool, ApplicationConfigService configService) {
-    this(pool, configService.get(ApplicationConfig.LDAP_USERNAME).orElse(""));
+  public LdapAccessCheck(
+      LDAPConnectionPool pool,
+      @LdapMaster LDAPConnectionPool master,
+      ApplicationConfigService configService) {
+    this(pool, master, configService.get(ApplicationConfig.LDAP_USERNAME).orElse(""));
   }
 
   public LdapAccessCheck(LDAPInterface ldap, String bindDn) {
+    this(ldap, ldap, bindDn);
+  }
+
+  public LdapAccessCheck(LDAPInterface ldap, LDAPInterface master, String bindDn) {
     this.ldap = ldap;
+    this.master = master;
     this.bindDn = bindDn;
   }
 
@@ -49,24 +58,35 @@ public class LdapAccessCheck {
   }
 
   public void verify() {
-    requireReadable(LdapDirectory.CONFIG_DN, ZimbraAttributes.AUTH_TOKEN_KEY);
-    requireReadable(DEFAULT_COS_DN, ZimbraAttributes.ID);
+    verify(new Source(ldap, "LDAP", "the LDAP server"));
+    if (master != ldap) {
+      verify(new Source(master, "LDAP master", "the LDAP master"));
+    }
   }
 
-  private void requireReadable(String dn, String attribute) {
+  private record Source(LDAPInterface ldap, String name, String subject) {}
+
+  private void verify(Source source) {
+    requireReadable(source, LdapDirectory.CONFIG_DN, ZimbraAttributes.AUTH_TOKEN_KEY);
+    requireReadable(source, DEFAULT_COS_DN, ZimbraAttributes.ID);
+  }
+
+  private void requireReadable(Source source, String dn, String attribute) {
     Entry entry;
     try {
-      entry = ldap.getEntry(dn, attribute);
+      entry = source.ldap().getEntry(dn, attribute);
     } catch (LDAPException e) {
       if (e.getResultCode() == ResultCode.INVALID_CREDENTIALS) {
         throw new IllegalStateException(
-            "LDAP rejected the password of "
+            source.name()
+                + " rejected the password of "
                 + bindDn
                 + ": run /usr/libexec/carbonio-user-management/ldap-credentials as root",
             e);
       }
       throw new IllegalStateException(
-          "Cannot read " + dn + " from LDAP as " + bindDn + ": " + e.getMessage(), e);
+          "Cannot read " + dn + " from " + source.name() + " as " + bindDn + ": " + e.getMessage(),
+          e);
     }
     if (entry == null || !entry.hasAttribute(attribute)) {
       throw new IllegalStateException(
@@ -75,7 +95,9 @@ public class LdapAccessCheck {
               + attribute
               + " of "
               + dn
-              + ": the LDAP server lacks the carbonio-user-management access rules of"
+              + ": "
+              + source.subject()
+              + " lacks the carbonio-user-management access rules of"
               + " carbonio-directory-server");
     }
   }

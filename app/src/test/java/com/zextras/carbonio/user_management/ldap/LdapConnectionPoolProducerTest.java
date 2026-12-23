@@ -129,7 +129,10 @@ class LdapConnectionPoolProducerTest {
         assertThat(pool.getCreateIfNecessary()).isFalse();
         assertThat(pool.getMaxWaitTimeMillis()).isEqualTo(10_000);
         assertThat(pool.getHealthCheckIntervalMillis()).isEqualTo(30_000);
-        assertThat(pool.getHealthCheck()).isInstanceOf(ConnectionLossHealthCheck.class);
+        assertThat(pool.getHealthCheck())
+            .isInstanceOfSatisfying(
+                ConnectionLossHealthCheck.class,
+                check -> assertThat(check.maxResponseTimeMillis()).isEqualTo(30_000));
         assertThat(pool.retryFailedOperationsDueToInvalidConnections()).isTrue();
       }
     } finally {

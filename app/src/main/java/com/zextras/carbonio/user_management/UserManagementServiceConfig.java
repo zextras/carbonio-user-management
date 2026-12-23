@@ -73,6 +73,7 @@ public final class UserManagementServiceConfig {
   public static final int LDAP_MASTER_POOL_SIZE = 1;
   public static final long LDAP_POOL_MAX_WAIT_MILLIS = 10_000;
   public static final long LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS = 30_000;
+  public static final long LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS = 30_000;
   public static final int LDAP_CONNECT_TIMEOUT_MILLIS = 5_000;
   public static final long LDAP_RESPONSE_TIMEOUT_MILLIS = 10_000;
   public static final long LDAP_WAIT_BUDGET_MILLIS =

@@ -19,11 +19,17 @@ public class ConnectionLossHealthCheck extends LDAPConnectionPoolHealthCheck {
           ResultCode.PROTOCOL_ERROR);
 
   private final GetEntryLDAPConnectionPoolHealthCheck rootDseCheck;
+  private final long maxResponseTimeMillis;
 
   public ConnectionLossHealthCheck(long maxResponseTimeMillis) {
+    this.maxResponseTimeMillis = maxResponseTimeMillis;
     this.rootDseCheck =
         new GetEntryLDAPConnectionPoolHealthCheck(
             null, maxResponseTimeMillis, false, false, false, true, false);
+  }
+
+  long maxResponseTimeMillis() {
+    return maxResponseTimeMillis;
   }
 
   @Override

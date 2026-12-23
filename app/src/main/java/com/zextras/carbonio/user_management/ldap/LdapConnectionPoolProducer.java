@@ -3,6 +3,7 @@ package com.zextras.carbonio.user_management.ldap;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_CONNECT_TIMEOUT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_MAX_WAIT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_RESPONSE_TIMEOUT_MILLIS;
@@ -105,7 +106,7 @@ public class LdapConnectionPoolProducer {
     // with createIfNecessary off the pool never grows past its initial size
     pool.setCreateIfNecessary(false);
     pool.setMaxWaitTimeMillis(maxWaitMillis);
-    pool.setHealthCheck(new ConnectionLossHealthCheck(LDAP_RESPONSE_TIMEOUT_MILLIS));
+    pool.setHealthCheck(new ConnectionLossHealthCheck(LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS));
     pool.setHealthCheckIntervalMillis(LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS);
     pool.setRetryFailedOperationsDueToInvalidConnections(true);
     return pool;
