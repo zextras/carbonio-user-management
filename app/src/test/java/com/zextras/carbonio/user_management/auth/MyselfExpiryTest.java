@@ -9,12 +9,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
+import com.unboundid.ldap.sdk.Modification;
+import com.unboundid.ldap.sdk.ModificationType;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.AccountResolver;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
+import com.zextras.carbonio.user_management.ldap.CountingLdap;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.ldap.LdapUserDirectory;
 import com.zextras.carbonio.user_management.service.UserService;
 import java.time.Clock;
@@ -44,6 +48,7 @@ class MyselfExpiryTest {
   private LdapUserDirectory directory;
   private UserService service;
   private UserMyselfCache myselfCache;
+  private CountingLdap counting;
 
   private final Clock clock =
       new Clock() {
@@ -90,12 +95,13 @@ class MyselfExpiryTest {
         "zimbraAuthTokens: 12345|" + (T0_MILLIS + 7_200_000) + "|carbonio",
         "zimbraAuthTokenValidityValue: 2");
 
+    counting = new CountingLdap(server.getConnectionPool(1));
     Ticker ticker = nanos::get;
     CachedDirectory cached =
         new CachedDirectory(
-            new LdapDirectory(server.getConnectionPool(1), BASE),
+            new LdapDirectory(counting.ldap(), BASE),
             TestCacheSettings.of(TTL_SECONDS, ticker),
-            ticker);
+            ticker, LdapSettings.defaults());
     directory =
         new LdapUserDirectory(
             cached, new AccountResolver(cached), new AuthTokenVerifier(cached, clock), clock);
@@ -104,7 +110,7 @@ class MyselfExpiryTest {
         new UserService(
             directory,
             new UserInfoCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker),
-            myselfCache);
+            myselfCache, LdapSettings.defaults());
   }
 
   @AfterEach
@@ -113,11 +119,15 @@ class MyselfExpiryTest {
   }
 
   private String token() {
+    return token("12345");
+  }
+
+  private String token(String tokenId) {
     Map<String, String> claims = new LinkedHashMap<>();
     claims.put("id", ACCOUNT_ID);
     claims.put("exp", Long.toString(T0_MILLIS + 7_200_000));
     claims.put("type", "zimbra");
-    claims.put("tid", "12345");
+    claims.put("tid", tokenId);
     claims.put("vv", "2");
     claims.put("version", "carbonio");
     return AuthTokenVerifierTest.token("0", KEY_HEX, claims);
@@ -133,7 +143,7 @@ class MyselfExpiryTest {
     directory.byIds(List.of(ACCOUNT_ID));
     advanceSeconds(890);
 
-    assertThat(service.getUserMyself(token, false)).isPresent();
+    assertThat(service.getUserMyself(token)).isPresent();
 
     advanceSeconds(9);
     assertThat(myselfCache.getByToken(token)).isPresent();
@@ -145,11 +155,62 @@ class MyselfExpiryTest {
   void aMyselfBuiltFromAFreshAccountLivesTheFullTtl() {
     String token = token();
 
-    assertThat(service.getUserMyself(token, false)).isPresent();
+    assertThat(service.getUserMyself(token)).isPresent();
 
     advanceSeconds(TTL_SECONDS - 1);
     assertThat(myselfCache.getByToken(token)).isPresent();
     advanceSeconds(2);
     assertThat(myselfCache.getByToken(token)).isEmpty();
+  }
+
+  @Test
+  void aLoggedOutTokenKeepsBeingServedUntilItsMyselfEntryExpiresThenIsRejectedAndTheOtherStays()
+      throws Exception {
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(
+            ModificationType.ADD,
+            "zimbraAuthTokens",
+            "67890|" + (T0_MILLIS + 7_200_000) + "|carbonio"));
+    String loggedOut = token("12345");
+    String other = token("67890");
+    assertThat(service.getUserMyself(loggedOut)).isPresent();
+    assertThat(service.getUserMyself(other)).isPresent();
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
+        new Modification(
+            ModificationType.ADD,
+            "zimbraAuthTokens",
+            "67890|" + (T0_MILLIS + 7_200_000) + "|carbonio"));
+
+    advanceSeconds(TTL_SECONDS - 1);
+    assertThat(service.getUserMyself(loggedOut)).isPresent();
+    assertThat(service.getUserMyself(other)).isPresent();
+
+    advanceSeconds(2);
+    assertThat(service.getUserMyself(loggedOut)).isEmpty();
+    assertThat(service.getUserMyself(other)).isPresent();
+  }
+
+  @Test
+  void aSecondTokenOfTheSameUserIsServedWithoutAnotherAccountRead() throws Exception {
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(
+            ModificationType.ADD,
+            "zimbraAuthTokens",
+            "67890|" + (T0_MILLIS + 7_200_000) + "|carbonio"));
+    String first = token("12345");
+    String second = token("67890");
+
+    assertThat(service.getUserMyself(first)).isPresent();
+    long readsAfterFirst = counting.reads("zimbraId=" + ACCOUNT_ID);
+    assertThat(service.getUserMyself(second)).isPresent();
+    assertThat(service.getUserMyself(first)).isPresent();
+    assertThat(service.getUserMyself(second)).isPresent();
+
+    assertThat(readsAfterFirst).isEqualTo(1);
+    assertThat(counting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
   }
 }

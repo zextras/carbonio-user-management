@@ -77,7 +77,7 @@ class CachedDirectoryTest {
     return new CachedDirectory(
         new LdapDirectory(counting.ldap(), BASE),
         TestCacheSettings.of(ttlSeconds, maxEntries, now::get),
-        now::get);
+        now::get, LdapSettings.defaults());
   }
 
   @Test
@@ -274,11 +274,40 @@ class CachedDirectoryTest {
   }
 
   private CachedDirectory cacheOver(LdapDirectory ldap) {
-    return new CachedDirectory(ldap, TestCacheSettings.of(TTL_SECONDS, 100, now::get), now::get);
+    return new CachedDirectory(ldap, TestCacheSettings.of(TTL_SECONDS, 100, now::get), now::get, LdapSettings.defaults());
   }
 
   private static void awaitQuietly(CountDownLatch latch) throws InterruptedException {
     assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+  }
+
+  @Test
+  void aConfigReloadWaiterGivesUpAfterTheBudgetOfTheConfiguredLdapSettings() throws Exception {
+    SlowConfig slow = new SlowConfig();
+    CachedDirectory directory =
+        new CachedDirectory(
+            slow,
+            TestCacheSettings.of(TTL_SECONDS, 100, now::get),
+            now::get,
+            new LdapSettings(5, 100, 3_000, 100));
+    slow.release = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<Entry> leader = executor.submit(() -> directory.reloadConfig(directory.now()));
+      Thread.sleep(300);
+      long start = System.nanoTime();
+      Future<Entry> waiter = executor.submit(() -> directory.reloadConfig(directory.now()));
+      assertThatThrownBy(() -> waiter.get(10, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(DirectoryException.class);
+      long waitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+      slow.release.countDown();
+      leader.get(10, TimeUnit.SECONDS);
+
+      assertThat(waitedMillis).isBetween(2_100L, 4_500L);
+    } finally {
+      slow.release.countDown();
+      executor.shutdownNow();
+    }
   }
 
   @Test

@@ -20,7 +20,6 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
@@ -52,28 +51,16 @@ public class UserResource {
     this.userService = userService;
   }
 
-  /**
-   * {@code bypassCache=true} skips {@code UserMyselfCache} and verifies the token again against the
-   * cached account of its user (registration in {@code zimbraAuthTokens}, validity value), as
-   * mailbox does on the same request. Callers that must not keep honouring a token revoked
-   * meanwhile (password change, "end all sessions") need it, because a {@code UserMyselfCache}
-   * entry lives for the whole remaining token lifetime up to {@code cache.ttl}. The account data
-   * comes from the account cache, not from a forced LDAP read. It is deliberately a boolean query
-   * parameter and not {@code Cache-Control: no-cache}: the generated SDK turns a header parameter
-   * into a second {@code String} argument next to the token, which swaps silently at the call site,
-   * while a boolean cannot. The result is still written back to the cache.
-   */
   @GET
   @Path("/myself")
-  public RestResponse<MyselfDto> getMyself(
-      @HeaderParam(AUTH_TOKEN_KEY) String token, @QueryParam("bypassCache") boolean bypassCache) {
+  public RestResponse<MyselfDto> getMyself(@HeaderParam(AUTH_TOKEN_KEY) String token) {
     if (token == null || token.isBlank()) {
       return RestResponse.status(Response.Status.UNAUTHORIZED);
     }
     return handle(
         () ->
             userService
-                .getUserMyself(token, bypassCache)
+                .getUserMyself(token)
                 .map(r -> RestResponse.ok(MyselfDto.from(r)))
                 .orElseGet(() -> RestResponse.status(Response.Status.UNAUTHORIZED)));
   }

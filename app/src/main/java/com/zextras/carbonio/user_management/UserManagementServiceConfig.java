@@ -67,17 +67,47 @@ public final class UserManagementServiceConfig {
         description = "Base DN of the LDAP searches",
         ifNotPresent = "Searches from the root DSE")
     public static final String LDAP_BASE_DN = "ldap.base-dn";
+
+    @ConfigKey(
+        description =
+            "LDAP connections per instance, fixed (initial and maximum size, the pool never opens"
+                + " more); read once at startup when the pool is built, a change needs a restart;"
+                + " a missing, non-numeric or non-positive value logs a warning and uses the"
+                + " default")
+    public static final String LDAP_POOL_SIZE = "ldap.ldap-pool-size";
+
+    @ConfigKey(
+        description =
+            "Milliseconds a request waits for a free LDAP connection before it fails with HTTP 424"
+                + " without touching LDAP; read once at startup when the pool is built, a change"
+                + " needs a restart; a missing, non-numeric or non-positive value logs a warning"
+                + " and uses the default")
+    public static final String LDAP_POOL_MAX_WAIT = "ldap.ldap-pool-max-wait";
+
+    @ConfigKey(
+        description =
+            "Milliseconds allowed to open an LDAP connection; read once at startup when the pool"
+                + " is built, a change needs a restart; a missing, non-numeric or non-positive"
+                + " value logs a warning and uses the default")
+    public static final String LDAP_CONNECT_TIMEOUT = "ldap.ldap-connect-timeout";
+
+    @ConfigKey(
+        description =
+            "Milliseconds to wait for an LDAP response; the operation is then abandoned on the"
+                + " server; read once at startup when the pool is built, a change needs a restart;"
+                + " a missing, non-numeric or non-positive value logs a warning and uses the"
+                + " default")
+    public static final String LDAP_RESPONSE_TIMEOUT = "ldap.ldap-response-timeout";
   }
 
-  public static final int LDAP_POOL_SIZE = 5;
+  public static final int DEFAULT_LDAP_POOL_SIZE = 5;
+  public static final long DEFAULT_LDAP_POOL_MAX_WAIT_MILLIS = 2_000;
+  public static final int DEFAULT_LDAP_CONNECT_TIMEOUT_MILLIS = 3_000;
+  public static final long DEFAULT_LDAP_RESPONSE_TIMEOUT_MILLIS = 3_000;
   public static final int LDAP_MASTER_POOL_SIZE = 1;
-  public static final long LDAP_POOL_MAX_WAIT_MILLIS = 10_000;
   public static final long LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS = 30_000;
   public static final long LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS = 30_000;
-  public static final int LDAP_CONNECT_TIMEOUT_MILLIS = 5_000;
-  public static final long LDAP_RESPONSE_TIMEOUT_MILLIS = 10_000;
-  public static final long LDAP_WAIT_BUDGET_MILLIS =
-      LDAP_POOL_MAX_WAIT_MILLIS + LDAP_RESPONSE_TIMEOUT_MILLIS + 2_000;
+  public static final long LDAP_WAIT_BUDGET_MARGIN_MILLIS = 2_000;
 
   public static final String AUTH_TOKEN_KEY = "ZM_AUTH_TOKEN";
 

@@ -4,10 +4,10 @@
 
 package com.zextras.carbonio.user_management.service;
 
-import com.zextras.carbonio.user_management.UserManagementServiceConfig;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.AuthenticatedUser;
@@ -46,17 +46,14 @@ public class UserService {
       new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, CompletableFuture<Optional<UserMyself>>> inflightMyself =
       new ConcurrentHashMap<>();
-  private final ConcurrentHashMap<String, CompletableFuture<Optional<UserMyself>>>
-      inflightMyselfBypass = new ConcurrentHashMap<>();
 
   @Inject
   public UserService(
-      UserDirectory directory, UserInfoCache userInfoCache, UserMyselfCache userMyselfCache) {
-    this(
-        directory,
-        userInfoCache,
-        userMyselfCache,
-        Duration.ofMillis(UserManagementServiceConfig.LDAP_WAIT_BUDGET_MILLIS));
+      UserDirectory directory,
+      UserInfoCache userInfoCache,
+      UserMyselfCache userMyselfCache,
+      LdapSettings ldapSettings) {
+    this(directory, userInfoCache, userMyselfCache, ldapSettings.waitBudget());
   }
 
   UserService(
@@ -70,31 +67,20 @@ public class UserService {
     this.waitBudget = waitBudget;
   }
 
-  /**
-   * Resolves the caller identity from its auth token.
-   *
-   * <p>When {@code bypassCache} is true only {@code UserMyselfCache} is skipped: the token is
-   * verified again against the cached account of its user, with the usual registration and
-   * validity-value reloads, and the result is written back to the cache. The account itself is not
-   * forced out of its cache, like on mailbox, so a bypass never costs an extra LDAP read.
-   */
-  public Optional<UserMyself> getUserMyself(String token, boolean bypassCache) {
-    logger.debug("GetUserMyself requested (bypassCache={})", bypassCache);
+  public Optional<UserMyself> getUserMyself(String token) {
+    logger.debug("GetUserMyself requested");
 
-    if (!bypassCache) {
-      Optional<UserMyself> cached = userMyselfCache.getByToken(token);
-      if (cached.isPresent()) {
-        logger.debug("GetUserMyself cache hit");
-        return cached;
-      }
+    Optional<UserMyself> cached = userMyselfCache.getByToken(token);
+    if (cached.isPresent()) {
+      logger.debug("GetUserMyself cache hit");
+      return cached;
     }
 
-    // Coalesce concurrent lookups for the same token
     return coalesce(
-        bypassCache ? inflightMyselfBypass : inflightMyself,
+        inflightMyself,
         token,
         "myself",
-        () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
+        () -> userMyselfCache.getByToken(token),
         () -> loadUserMyself(token));
   }
 

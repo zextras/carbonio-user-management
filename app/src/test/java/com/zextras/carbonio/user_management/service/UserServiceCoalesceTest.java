@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.logging.LogCapture;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.rest.UserResource;
@@ -51,7 +52,7 @@ class UserServiceCoalesceTest {
     userMyselfCache = mock(UserMyselfCache.class);
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
     when(userMyselfCache.isCacheEnabled()).thenReturn(true);
-    userService = new UserService(directory, userInfoCache, userMyselfCache);
+    userService = new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
   }
 
   private UserInfo userInfo(String userId, String email) {
@@ -202,6 +203,34 @@ class UserServiceCoalesceTest {
   }
 
   @Test
+  void theWaiterBudgetFollowsTheConfiguredLdapSettings() throws Exception {
+    UserService service =
+        new UserService(
+            directory, userInfoCache, userMyselfCache, new LdapSettings(5, 100, 3_000, 100));
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byId("user-1"))
+        .thenAnswer(
+            inv -> {
+              leaderStarted.countDown();
+              release.await(30, TimeUnit.SECONDS);
+              return Optional.empty();
+            });
+    CompletableFuture<?> leader =
+        CompletableFuture.supplyAsync(() -> service.getUserById("user-1"));
+    assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
+
+    long start = System.nanoTime();
+    assertThatThrownBy(() -> service.getUserById("user-1")).isInstanceOf(DirectoryException.class);
+    long waitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    release.countDown();
+    leader.get(10, TimeUnit.SECONDS);
+
+    assertThat(waitedMillis).isBetween(2_100L, 4_000L);
+  }
+
+  @Test
   void theLeaderChecksTheCacheAgainBeforeLoading() {
     UserInfo cached = userInfo("user-1", "u@x.com");
     when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty(), Optional.of(cached));
@@ -222,7 +251,8 @@ class UserServiceCoalesceTest {
   }
 
   @Test
-  void aBypassRequestDoesNotJoinANonBypassLoadAndSkipsTheMyselfCache() throws Exception {
+  void twoMyselfRequestsOfTheSameTokenShareTheInFlightLoad() throws Exception {
+    UserResource resource = new UserResource(userService);
     when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
     CountDownLatch leaderStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
@@ -236,18 +266,17 @@ class UserServiceCoalesceTest {
               return Optional.empty();
             });
 
-    CompletableFuture<?> nonBypass =
-        CompletableFuture.supplyAsync(() -> userService.getUserMyself("token-1", false));
+    CompletableFuture<?> first =
+        CompletableFuture.supplyAsync(() -> resource.getMyself("token-1"));
     assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
-    CompletableFuture<?> bypass =
-        CompletableFuture.supplyAsync(() -> userService.getUserMyself("token-1", true));
+    CompletableFuture<?> second =
+        CompletableFuture.supplyAsync(() -> resource.getMyself("token-1"));
     Thread.sleep(200);
     release.countDown();
-    nonBypass.get(10, TimeUnit.SECONDS);
-    bypass.get(10, TimeUnit.SECONDS);
+    first.get(10, TimeUnit.SECONDS);
+    second.get(10, TimeUnit.SECONDS);
 
-    assertThat(loads.get()).isEqualTo(2);
-    verify(userMyselfCache, times(2)).getByToken("token-1");
+    assertThat(loads.get()).isEqualTo(1);
   }
 
   private void holdLeader(Runnable leaderCall, CountDownLatch leaderStarted, CountDownLatch release)
@@ -278,13 +307,13 @@ class UserServiceCoalesceTest {
               release.await(10, TimeUnit.SECONDS);
               return Optional.empty();
             });
-    holdLeader(() -> service.getUserMyself(token, false), leaderStarted, release);
+    holdLeader(() -> service.getUserMyself(token), leaderStarted, release);
 
     try (LogCapture logs = new LogCapture()) {
-      assertThatThrownBy(() -> service.getUserMyself(token, false))
+      assertThatThrownBy(() -> service.getUserMyself(token))
           .isInstanceOf(DirectoryException.class)
           .hasMessage("Timed out waiting for the in-flight load of myself");
-      assertThat(resource.getMyself(token, false).getStatus()).isEqualTo(424);
+      assertThat(resource.getMyself(token).getStatus()).isEqualTo(424);
 
       assertThat(logs.lines())
           .anyMatch(line -> line.contains("Timed out waiting for the in-flight load of myself"))

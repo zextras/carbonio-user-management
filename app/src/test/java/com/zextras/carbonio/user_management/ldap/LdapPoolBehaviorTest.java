@@ -94,8 +94,7 @@ class LdapPoolBehaviorTest {
             "secret",
             false,
             size,
-            responseTimeoutMillis,
-            maxWaitMillis);
+            new LdapSettings(size, maxWaitMillis, 3_000, responseTimeoutMillis));
     return pool;
   }
 

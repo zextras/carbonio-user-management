@@ -1,7 +1,5 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_WAIT_BUDGET_MILLIS;
-
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
@@ -36,14 +34,17 @@ public class CachedDirectory {
   private final AddressIndexedCache<SessionAccount> accounts;
   private final CacheSettings settings;
   private final Ticker ticker;
+  private final long waitBudgetMillis;
   private final Object configLock = new Object();
   private ConfigRead configInFlight;
   private Entry configLoaded;
   private long configLoadedStartedAt = Long.MIN_VALUE;
 
   @Inject
-  public CachedDirectory(LdapDirectory directory, CacheSettings settings, Ticker ticker) {
+  public CachedDirectory(
+      LdapDirectory directory, CacheSettings settings, Ticker ticker, LdapSettings ldapSettings) {
     this.directory = directory;
+    this.waitBudgetMillis = ldapSettings.waitBudget().toMillis();
     this.ticker = ticker;
     this.cosesById = new TtlCache<>(settings, ticker);
     this.cosesByName = new TtlCache<>(settings, ticker);
@@ -114,7 +115,7 @@ public class CachedDirectory {
         return load(read);
       }
       try {
-        Entry entry = read.result().get(LDAP_WAIT_BUDGET_MILLIS, TimeUnit.MILLISECONDS);
+        Entry entry = read.result().get(waitBudgetMillis, TimeUnit.MILLISECONDS);
         if (joinable) {
           return entry;
         }

@@ -1,12 +1,8 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_CONNECT_TIMEOUT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_MAX_WAIT_MILLIS;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_SIZE;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_RESPONSE_TIMEOUT_MILLIS;
 
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
@@ -34,13 +30,16 @@ public class LdapConnectionPoolProducer {
 
   private final NetworkingConfigService networkingConfigService;
   private final ApplicationConfigService applicationConfigService;
+  private final LdapSettings settings;
 
   @Inject
   public LdapConnectionPoolProducer(
       NetworkingConfigService networkingConfigService,
-      ApplicationConfigService applicationConfigService) {
+      ApplicationConfigService applicationConfigService,
+      LdapSettings settings) {
     this.networkingConfigService = networkingConfigService;
     this.applicationConfigService = applicationConfigService;
+    this.settings = settings;
   }
 
   @Produces
@@ -62,20 +61,7 @@ public class LdapConnectionPoolProducer {
     boolean startTls = startTls(urls);
 
     logger.info("Connecting to LDAP at {} as {} (StartTLS: {})", urls, bindDn, startTls);
-    return newPool(urls, bindDn, bindPassword, startTls, LDAP_POOL_SIZE);
-  }
-
-  static LDAPConnectionPool newPool(
-      String urls, String bindDn, String bindPassword, boolean startTls, int size)
-      throws LDAPException {
-    return newPool(
-        urls,
-        bindDn,
-        bindPassword,
-        startTls,
-        size,
-        LDAP_RESPONSE_TIMEOUT_MILLIS,
-        LDAP_POOL_MAX_WAIT_MILLIS);
+    return newPool(urls, bindDn, bindPassword, startTls, settings.poolSize(), settings);
   }
 
   static LDAPConnectionPool newPool(
@@ -84,12 +70,11 @@ public class LdapConnectionPoolProducer {
       String bindPassword,
       boolean startTls,
       int size,
-      long responseTimeoutMillis,
-      long maxWaitMillis)
+      LdapSettings settings)
       throws LDAPException {
     LDAPConnectionOptions options = new LDAPConnectionOptions();
-    options.setConnectTimeoutMillis(LDAP_CONNECT_TIMEOUT_MILLIS);
-    options.setResponseTimeoutMillis(responseTimeoutMillis);
+    options.setConnectTimeoutMillis(settings.connectTimeoutMillis());
+    options.setResponseTimeoutMillis(settings.responseTimeoutMillis());
     options.setAbandonOnTimeout(true);
     PostConnectProcessor postConnect =
         startTls ? new StartTLSPostConnectProcessor(LdapServers.sslContext()) : null;
@@ -105,7 +90,7 @@ public class LdapConnectionPoolProducer {
             false);
     // with createIfNecessary off the pool never grows past its initial size
     pool.setCreateIfNecessary(false);
-    pool.setMaxWaitTimeMillis(maxWaitMillis);
+    pool.setMaxWaitTimeMillis(settings.poolMaxWaitMillis());
     pool.setHealthCheck(new ConnectionLossHealthCheck(LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS));
     pool.setHealthCheckIntervalMillis(LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS);
     pool.setRetryFailedOperationsDueToInvalidConnections(true);
@@ -132,7 +117,7 @@ public class LdapConnectionPoolProducer {
     boolean startTls = startTls(masterUrls);
 
     logger.info("Connecting to the LDAP master at {} (StartTLS: {})", masterUrls, startTls);
-    return newPool(masterUrls, bindDn, bindPassword, startTls, LDAP_MASTER_POOL_SIZE);
+    return newPool(masterUrls, bindDn, bindPassword, startTls, LDAP_MASTER_POOL_SIZE, settings);
   }
 
   public void close(@Disposes LDAPConnectionPool pool) {

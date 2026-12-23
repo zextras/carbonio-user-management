@@ -128,7 +128,7 @@ class LdapUserDirectoryTest {
 
   private static CachedDirectory cachedOver(LdapDirectory ldap) {
     Ticker ticker = Ticker.systemTicker();
-    return new CachedDirectory(ldap, TestCacheSettings.of(900, ticker), ticker);
+    return new CachedDirectory(ldap, TestCacheSettings.of(900, ticker), ticker, LdapSettings.defaults());
   }
 
   private static LdapUserDirectory directoryOver(LdapDirectory ldap) {

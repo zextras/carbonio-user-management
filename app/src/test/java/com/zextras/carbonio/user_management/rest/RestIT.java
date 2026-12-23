@@ -9,6 +9,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.zextras.carbonio.user_management.BaseIT;
@@ -58,19 +59,34 @@ class RestIT extends BaseIT {
     given().when().get("/internal/users/myself").then().statusCode(401);
   }
 
-  // --- Myself cache bypass ---
+  // --- Legacy bypassCache query parameter (removed from the API, still sent by old SDKs) ---
 
-  /**
-   * {@code bypassCache=true} skips only the myself cache: the token is verified again against the
-   * cached account of the user, whose data is served from the account cache, with no forced LDAP
-   * read. The token is logged out (deregistered in LDAP) after the account was cached, so the
-   * cached account still lists it until a second token of the user forces the account entry to be
-   * refreshed; from then on a bypass request re-validates the token and answers 401.
-   */
+  private static String myselfBody(String path, String token) {
+    return given()
+        .header("ZM_AUTH_TOKEN", token)
+        .when()
+        .get(path)
+        .then()
+        .statusCode(200)
+        .extract()
+        .asString();
+  }
+
   @Test
-  void getMyselfWithBypassCacheRevalidatesTheTokenAndServesTheAccountCache() throws Exception {
+  void aLegacyBypassCacheParameterIsIgnoredAndTheBodyIsTheSame() {
+    String plain = myselfBody("/internal/users/myself", authToken);
+
+    assertEquals(plain, myselfBody("/internal/users/myself?bypassCache=true", authToken));
+    assertEquals(plain, myselfBody("/internal/users/myself?bypassCache=false", authToken));
+    assertEquals(plain, myselfBody("/internal/users/myself?bypassCache=", authToken));
+    assertEquals(plain, myselfBody("/internal/users/myself?bypassCache=notABoolean", authToken));
+  }
+
+  @Test
+  void aLegacyBypassCacheParameterStillServesFromTheMyselfCacheEvenAfterTheAccountChanged()
+      throws Exception {
     String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
-    MailboxStackTestResource.setTestUserDisplayName("Before Bypass");
+    MailboxStackTestResource.setTestUserDisplayName("Before Change");
     try {
       given()
           .header("ZM_AUTH_TOKEN", token)
@@ -78,61 +94,77 @@ class RestIT extends BaseIT {
           .get("/internal/users/myself")
           .then()
           .statusCode(200)
-          .body("info.fullName", equalTo("Before Bypass"));
+          .body("info.fullName", equalTo("Before Change"));
 
-      MailboxStackTestResource.setTestUserDisplayName("After Bypass");
-      soapLogout(token);
-
-      given()
-          .header("ZM_AUTH_TOKEN", token)
-          .queryParam("bypassCache", true)
-          .when()
-          .get("/internal/users/myself")
-          .then()
-          .statusCode(200)
-          .body("info.fullName", equalTo("Before Bypass"));
-
-      String other = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
-      given()
-          .header("ZM_AUTH_TOKEN", other)
-          .when()
-          .get("/internal/users/myself")
-          .then()
-          .statusCode(200)
-          .body("info.fullName", equalTo("After Bypass"));
+      MailboxStackTestResource.setTestUserDisplayName("After Change");
 
       given()
           .header("ZM_AUTH_TOKEN", token)
-          .queryParam("bypassCache", true)
           .when()
-          .get("/internal/users/myself")
+          .get("/internal/users/myself?bypassCache=true")
           .then()
-          .statusCode(401);
+          .statusCode(200)
+          .body("info.fullName", equalTo("Before Change"));
     } finally {
       MailboxStackTestResource.setTestUserDisplayName("");
     }
   }
 
   @Test
-  void getMyselfWithBypassCacheFalseBehavesLikeNoParameter() {
-    given()
-        .header("ZM_AUTH_TOKEN", authToken)
-        .queryParam("bypassCache", false)
-        .when()
-        .get("/internal/users/myself")
-        .then()
-        .statusCode(200)
-        .body("info.userId", equalTo(testUserId));
+  void aLegacyBypassCacheParameterWithABadTokenStillReturns401() {
+    for (String query : new String[] {"?bypassCache=true", "?bypassCache=false", "?bypassCache="}) {
+      given()
+          .header("ZM_AUTH_TOKEN", "invalid-token-that-does-not-exist")
+          .when()
+          .get("/internal/users/myself" + query)
+          .then()
+          .statusCode(401);
+    }
   }
 
   @Test
-  void getMyselfWithBypassCacheAndNoTokenStillReturns401() {
-    given()
-        .queryParam("bypassCache", true)
-        .when()
-        .get("/internal/users/myself")
-        .then()
-        .statusCode(401);
+  void aLegacyBypassCacheParameterWithNoTokenStillReturns401() {
+    given().when().get("/internal/users/myself?bypassCache=true").then().statusCode(401);
+  }
+
+  // --- Several sessions of the same user ---
+
+  @Test
+  void twoTokensOfTheSameUserAnswerAlternatelyAndSurviveTheLogoutOfTheOther() throws Exception {
+    String a = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
+    String b = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
+
+    for (String token : new String[] {a, b, a, b}) {
+      given()
+          .header("ZM_AUTH_TOKEN", token)
+          .when()
+          .get("/internal/users/myself")
+          .then()
+          .statusCode(200)
+          .body("info.userId", equalTo(testUserId));
+    }
+
+    soapLogout(a);
+
+    given().header("ZM_AUTH_TOKEN", b).when().get("/internal/users/myself").then().statusCode(200);
+    given().header("ZM_AUTH_TOKEN", a).when().get("/internal/users/myself").then().statusCode(200);
+  }
+
+  @Test
+  void aNewLoginWhileTheAccountIsCachedIsAcceptedAndOldTokensKeepWorking() throws Exception {
+    String a = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
+    given().header("ZM_AUTH_TOKEN", a).when().get("/internal/users/myself").then().statusCode(200);
+
+    String c = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
+
+    for (String token : new String[] {c, a, c, a}) {
+      given()
+          .header("ZM_AUTH_TOKEN", token)
+          .when()
+          .get("/internal/users/myself")
+          .then()
+          .statusCode(200);
+    }
   }
 
   // --- Get by ID ---

@@ -5,12 +5,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
+import com.unboundid.ldap.sdk.LDAPInterface;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
+import com.unboundid.ldap.sdk.SearchRequest;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CountingLdap;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -19,6 +24,10 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
@@ -76,7 +85,7 @@ class AuthTokenVerifierTest {
     LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
     Ticker ticker = () -> nanos.get();
     CachedDirectory cached =
-        new CachedDirectory(directory, TestCacheSettings.of(ttlSeconds, ticker), ticker);
+        new CachedDirectory(directory, TestCacheSettings.of(ttlSeconds, ticker), ticker, LdapSettings.defaults());
     cachedDirectory = cached;
     verifier =
         new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
@@ -265,9 +274,128 @@ class AuthTokenVerifierTest {
   void readsTheAccountOnceForTwoRegisteredTokensOfTheSameUser() throws Exception {
     register("67890");
 
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    assertThat(verify(token("0", KEY_HEX, claimsWith("67890", "2")))).isPresent();
+    String first = token("0", KEY_HEX, claims());
+    String second = token("0", KEY_HEX, claimsWith("67890", "2"));
+
+    for (String token : new String[] {first, second, first, second, second, first}) {
+      assertThat(verify(token)).isPresent();
+    }
     assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void aThirdLoginWhileTheAccountIsCachedReloadsOnceFromTheMasterThenCostsNothing()
+      throws Exception {
+    String first = token("0", KEY_HEX, claims());
+    String second = token("0", KEY_HEX, claimsWith("67890", "2"));
+    register("67890");
+    assertThat(verify(first)).isPresent();
+    assertThat(verify(second)).isPresent();
+    counting.reset();
+    masterCounting.reset();
+    register("24680");
+    String third = token("0", KEY_HEX, claimsWith("24680", "2"));
+
+    assertThat(verify(third)).isPresent();
+    assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
+    assertThat(replicaAccountReads()).isZero();
+
+    for (String token : new String[] {first, second, third, third, second, first}) {
+      assertThat(verify(token)).isPresent();
+    }
+    assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void aLoggedOutTokenIsRejectedOnceTheAccountEntryRefreshesWhileTheOtherTokenStaysValid()
+      throws Exception {
+    register("67890");
+    String loggedOut = token("0", KEY_HEX, claims());
+    String other = token("0", KEY_HEX, claimsWith("67890", "2"));
+    assertThat(verify(loggedOut)).isPresent();
+    assertThat(verify(other)).isPresent();
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
+        new Modification(
+            ModificationType.ADD, "zimbraAuthTokens", "67890|" + (NOW + 3_600_000) + "|carbonio"));
+
+    assertThat(verify(loggedOut)).isPresent();
+    assertThat(verify(other)).isPresent();
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+
+    assertThat(verify(loggedOut)).isEmpty();
+    assertThat(verify(other)).isPresent();
+  }
+
+  @Test
+  void aValidityValueBumpRejectsEveryOldTokenOnceTheAccountEntryRefreshesAndAcceptsANewOne()
+      throws Exception {
+    register("67890");
+    String first = token("0", KEY_HEX, claims());
+    String second = token("0", KEY_HEX, claimsWith("67890", "2"));
+    assertThat(verify(first)).isPresent();
+    assertThat(verify(second)).isPresent();
+    setValidityValue("3");
+    register("13579");
+    String issuedAfterTheBump = token("0", KEY_HEX, claimsWith("13579", "3"));
+
+    assertThat(verify(first)).isPresent();
+    assertThat(verify(second)).isPresent();
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+
+    assertThat(verify(first)).isEmpty();
+    assertThat(verify(second)).isEmpty();
+    assertThat(verify(issuedAfterTheBump)).isPresent();
+  }
+
+  @Test
+  void concurrentFirstRequestsOfTwoTokensOfTheSameUserReadTheAccountOnce() throws Exception {
+    register("67890");
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    counting = new CountingLdap(gateAccountReads(server.getConnectionPool(1), entered, release));
+    buildVerifier(900);
+    String first = token("0", KEY_HEX, claims());
+    String second = token("0", KEY_HEX, claimsWith("67890", "2"));
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> one = executor.submit(() -> verify(first));
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<?> two = executor.submit(() -> verify(second));
+      Thread.sleep(300);
+      release.countDown();
+      one.get(10, TimeUnit.SECONDS);
+      two.get(10, TimeUnit.SECONDS);
+    } finally {
+      release.countDown();
+      executor.shutdownNow();
+    }
+
+    assertThat(accountReads()).isEqualTo(1);
+    assertThat(verify(first)).isPresent();
+    assertThat(verify(second)).isPresent();
+  }
+
+  private static LDAPInterface gateAccountReads(
+      LDAPInterface delegate, CountDownLatch entered, CountDownLatch release) {
+    return (LDAPInterface)
+        Proxy.newProxyInstance(
+            LDAPInterface.class.getClassLoader(),
+            new Class<?>[] {LDAPInterface.class},
+            (p, method, args) -> {
+              if (method.getName().equals("search")
+                  && args[0] instanceof SearchRequest r
+                  && r.getFilter().toString().contains("zimbraId=" + ACCOUNT_ID)) {
+                entered.countDown();
+                release.await(10, TimeUnit.SECONDS);
+              }
+              try {
+                return method.invoke(delegate, args);
+              } catch (InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
   }
 
   @Test
