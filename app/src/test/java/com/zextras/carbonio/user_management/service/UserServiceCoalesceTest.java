@@ -5,16 +5,20 @@
 package com.zextras.carbonio.user_management.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
+import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -126,5 +130,86 @@ class UserServiceCoalesceTest {
     // Both should have made independent directory calls
     verify(directory, times(1)).byId("user-1");
     verify(directory, times(1)).byId("user-2");
+  }
+
+  private UserService serviceWithBudget(long millis) {
+    return new UserService(directory, userInfoCache, userMyselfCache, Duration.ofMillis(millis));
+  }
+
+  @Test
+  void aWaiterNeverRunsTheLoaderWhenTheLeaderIsSlow() throws Exception {
+    UserService service = serviceWithBudget(300);
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger loads = new AtomicInteger();
+    when(directory.byId("user-1"))
+        .thenAnswer(
+            inv -> {
+              loads.incrementAndGet();
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return Optional.of(new UserEntry(userInfo("user-1", "u@x.com"), List.of()));
+            });
+
+    CompletableFuture<Optional<UserInfo>> leader =
+        CompletableFuture.supplyAsync(() -> service.getUserById("user-1"));
+    assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
+
+    assertThatThrownBy(() -> service.getUserById("user-1")).isInstanceOf(DirectoryException.class);
+    assertThatThrownBy(() -> service.getUserById("user-1")).isInstanceOf(DirectoryException.class);
+    release.countDown();
+    leader.get(10, TimeUnit.SECONDS);
+
+    assertThat(loads.get()).isEqualTo(1);
+  }
+
+  @Test
+  void aWaiterGetsTheFailureOfTheLeader() throws Exception {
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byId("user-1"))
+        .thenAnswer(
+            inv -> {
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              throw new DirectoryException("ldap down", null);
+            });
+
+    CompletableFuture<Optional<UserInfo>> leader =
+        CompletableFuture.supplyAsync(() -> userService.getUserById("user-1"));
+    assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
+    CompletableFuture<Optional<UserInfo>> waiter =
+        CompletableFuture.supplyAsync(() -> userService.getUserById("user-1"));
+    Thread.sleep(200);
+    release.countDown();
+
+    assertThatThrownBy(() -> leader.get(10, TimeUnit.SECONDS))
+        .hasCauseInstanceOf(DirectoryException.class);
+    assertThatThrownBy(() -> waiter.get(10, TimeUnit.SECONDS))
+        .hasCauseInstanceOf(DirectoryException.class);
+    verify(directory, times(1)).byId("user-1");
+  }
+
+  @Test
+  void theLeaderChecksTheCacheAgainBeforeLoading() {
+    UserInfo cached = userInfo("user-1", "u@x.com");
+    when(userInfoCache.getByUserId("user-1"))
+        .thenReturn(Optional.empty(), Optional.of(cached));
+
+    Optional<UserInfo> result = userService.getUserById("user-1");
+
+    assertThat(result).contains(cached);
+    verify(directory, never()).byId(any());
+  }
+
+  @Test
+  void theLeaderOfAnEmailLoadChecksTheCacheAgainBeforeLoading() {
+    UserInfo cached = userInfo("user-1", "u@x.com");
+    when(userInfoCache.getByEmail("u@x.com")).thenReturn(Optional.empty(), Optional.of(cached));
+
+    assertThat(userService.getUserByEmail("u@x.com")).contains(cached);
+    verify(directory, never()).byEmail(any());
   }
 }

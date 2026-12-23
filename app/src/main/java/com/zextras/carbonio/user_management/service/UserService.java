@@ -4,14 +4,17 @@
 
 package com.zextras.carbonio.user_management.service;
 
+import com.zextras.carbonio.user_management.UserManagementServiceConfig;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
+import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.AuthenticatedUser;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
@@ -33,6 +37,7 @@ public class UserService {
   private final UserDirectory directory;
   private final UserInfoCache userInfoCache;
   private final UserMyselfCache userMyselfCache;
+  private final Duration waitBudget;
 
   // Coalescing maps: prevent concurrent calls for the same key.
   private final ConcurrentHashMap<String, CompletableFuture<Optional<UserInfo>>> inflightById =
@@ -41,13 +46,28 @@ public class UserService {
       new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, CompletableFuture<Optional<UserMyself>>> inflightMyself =
       new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, CompletableFuture<Optional<UserMyself>>>
+      inflightMyselfBypass = new ConcurrentHashMap<>();
 
   @Inject
   public UserService(
       UserDirectory directory, UserInfoCache userInfoCache, UserMyselfCache userMyselfCache) {
+    this(
+        directory,
+        userInfoCache,
+        userMyselfCache,
+        Duration.ofMillis(UserManagementServiceConfig.LDAP_WAIT_BUDGET_MILLIS));
+  }
+
+  UserService(
+      UserDirectory directory,
+      UserInfoCache userInfoCache,
+      UserMyselfCache userMyselfCache,
+      Duration waitBudget) {
     this.directory = directory;
     this.userInfoCache = userInfoCache;
     this.userMyselfCache = userMyselfCache;
+    this.waitBudget = waitBudget;
   }
 
   /**
@@ -73,7 +93,11 @@ public class UserService {
 
     // Coalesce concurrent lookups for the same token
     Optional<UserMyself> result =
-        coalesce(inflightMyself, token, () -> loadUserMyself(token, bypassCache));
+        coalesce(
+            bypassCache ? inflightMyselfBypass : inflightMyself,
+            token,
+            () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
+            () -> loadUserMyself(token, bypassCache));
     result.ifPresent(this::safeWarmUserInfoCache);
     return result;
   }
@@ -127,7 +151,11 @@ public class UserService {
     }
 
     // Coalesce concurrent lookups for the same userId
-    return coalesce(inflightById, userId, () -> directory.byId(userId).map(this::cacheEntry));
+    return coalesce(
+        inflightById,
+        userId,
+        () -> userInfoCache.getByUserId(userId),
+        () -> directory.byId(userId).map(this::cacheEntry));
   }
 
   public Optional<UserInfo> getUserByEmail(String email) {
@@ -141,7 +169,10 @@ public class UserService {
 
     // Coalesce concurrent lookups for the same email
     return coalesce(
-        inflightByEmail, address, () -> directory.byEmail(address).map(this::cacheEntry));
+        inflightByEmail,
+        address,
+        () -> userInfoCache.getByEmail(address),
+        () -> directory.byEmail(address).map(this::cacheEntry));
   }
 
   public List<UserInfo> getUsers(List<String> userIds) {
@@ -182,40 +213,45 @@ public class UserService {
     return myself;
   }
 
-  private static final long COALESCE_TIMEOUT_SECONDS = 5;
-
-  /**
-   * Deduplicates concurrent lookups for the same key. Secondary threads wait up to {@link
-   * #COALESCE_TIMEOUT_SECONDS} seconds before giving up.
-   */
-  private <T> T coalesce(
-      ConcurrentHashMap<String, CompletableFuture<T>> inflight, String key, Supplier<T> loader) {
-    CompletableFuture<T> future = new CompletableFuture<>();
-    CompletableFuture<T> existing = inflight.putIfAbsent(key, future);
+  private <V> Optional<V> coalesce(
+      ConcurrentHashMap<String, CompletableFuture<Optional<V>>> inflight,
+      String key,
+      Supplier<Optional<V>> cached,
+      Supplier<Optional<V>> loader) {
+    CompletableFuture<Optional<V>> future = new CompletableFuture<>();
+    CompletableFuture<Optional<V>> existing = inflight.putIfAbsent(key, future);
     if (existing != null) {
-      try {
-        return existing.get(COALESCE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-      } catch (TimeoutException e) {
-        logger.warn("Coalesce timeout waiting for key={}, proceeding independently", key);
-        return loader.get();
-      } catch (java.util.concurrent.ExecutionException e) {
-        Throwable cause = e.getCause();
-        if (cause instanceof RuntimeException re) throw re;
-        throw new RuntimeException(cause);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new RuntimeException(e);
-      }
+      return await(existing, key);
     }
     try {
-      T result = loader.get();
+      Optional<V> result = cached.get();
+      if (result.isEmpty()) {
+        result = loader.get();
+      }
       future.complete(result);
       return result;
-    } catch (Exception e) {
+    } catch (RuntimeException | Error e) {
       future.completeExceptionally(e);
       throw e;
     } finally {
-      inflight.remove(key);
+      inflight.remove(key, future);
+    }
+  }
+
+  private <V> Optional<V> await(CompletableFuture<Optional<V>> leader, String key) {
+    try {
+      return leader.get(waitBudget.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (TimeoutException e) {
+      throw new DirectoryException("Timed out waiting for the in-flight load of " + key, e);
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof RuntimeException re) {
+        throw re;
+      }
+      throw new DirectoryException("In-flight load failed for " + key, cause);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new DirectoryException("Interrupted waiting for the in-flight load of " + key, e);
     }
   }
 }
