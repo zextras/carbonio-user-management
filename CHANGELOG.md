@@ -1,3 +1,35 @@
+## [1.4.19](https://github.com/zextras/carbonio-user-management/compare/v1.4.18...v1.4.19) (2026-12-22)
+
+## [1.4.18](https://github.com/zextras/carbonio-user-management/compare/v1.4.17...v1.4.18) (2026-12-22)
+
+## [1.4.17](https://github.com/zextras/carbonio-user-management/compare/v1.4.16...v1.4.17) (2026-12-20)
+
+## [1.4.16](https://github.com/zextras/carbonio-user-management/compare/v1.4.15...v1.4.16) (2026-12-15)
+
+## [1.4.15](https://github.com/zextras/carbonio-user-management/compare/v1.4.14...v1.4.15) (2026-12-15)
+
+### Bug Fixes
+
+* **deps:** update all minor updates ([#192](https://github.com/zextras/carbonio-user-management/issues/192)) ([524957e](https://github.com/zextras/carbonio-user-management/commit/524957eb3c74d16bba1f45ba4f38f8f45add6fce))
+
+## [1.4.14](https://github.com/zextras/carbonio-user-management/compare/v1.4.13...v1.4.14) (2026-12-10)
+
+## [1.4.13](https://github.com/zextras/carbonio-user-management/compare/v1.4.12...v1.4.13) (2026-12-10)
+
+## [1.4.12](https://github.com/zextras/carbonio-user-management/compare/v1.4.11...v1.4.12) (2026-12-07)
+
+### Bug Fixes
+
+* [CO-4972] adopt the config.properties rules of carbonio-quarkus-extensions and merge setup-configs.md into configs.md ([#221](https://github.com/zextras/carbonio-user-management/issues/221)) ([ac554bd](https://github.com/zextras/carbonio-user-management/commit/ac554bd28b0d1c9756ba3695cd3b6454c778020e))
+
+## [1.4.11](https://github.com/zextras/carbonio-user-management/compare/v1.4.10...v1.4.11) (2026-11-30)
+
+### Bug Fixes
+
+* [CO-4921] render the service-discover hcl from a packaged template ([#219](https://github.com/zextras/carbonio-user-management/issues/219)) ([5ee6549](https://github.com/zextras/carbonio-user-management/commit/5ee6549714034cc6ce10991d0546de4b6ed63c75))
+
+## [1.4.10](https://github.com/zextras/carbonio-user-management/compare/v1.4.9...v1.4.10) (2026-11-30)
+
 ## [1.4.9](https://github.com/zextras/carbonio-user-management/compare/v1.4.8...v1.4.9) (2026-11-17)
 
 ### Bug Fixes

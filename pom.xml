@@ -15,7 +15,7 @@ SPDX-License-Identifier: AGPL-3.0-only
   <parent>
     <groupId>com.zextras.carbonio.quarkus</groupId>
     <artifactId>carbonio-quarkus-extensions-parent</artifactId>
-    <version>1.17.0</version>
+    <version>1.18.0</version>
     <relativePath/>
   </parent>
 
@@ -41,13 +41,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 
   <properties>
     <!-- Maven CI Friendly -->
-    <revision>1.4.9</revision>
+    <revision>1.4.19</revision>
     <changelist>-1</changelist>
 
     <!-- Dependencies -->
     <assertj.version>3.27.7</assertj.version>
     <mailbox-attribute-manager.version>5.7.3</mailbox-attribute-manager.version>
-    <carbonio-quarkus-extensions.version>1.17.0</carbonio-quarkus-extensions.version>
+    <carbonio-quarkus-extensions.version>1.18.0</carbonio-quarkus-extensions.version>
 
     <!-- Plugins -->
     <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>

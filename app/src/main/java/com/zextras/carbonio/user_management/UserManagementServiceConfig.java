@@ -13,10 +13,18 @@ public final class UserManagementServiceConfig {
   public static final class NetworkingConfig {
     private NetworkingConfig() {}
 
-    @ConfigKey(ifNotPresent = "The service does not start")
+    @ConfigKey(
+        description =
+            "LDAP server URLs, space separated; written at every start from the localconfig key"
+                + " ldap_url by /usr/libexec/carbonio-user-management/ldap-config",
+        ifNotPresent = "The service does not start")
     public static final String LDAP_URL = "carbonio.ldap.url";
 
-    @ConfigKey(ifNotPresent = "No StartTLS on ldap:// URLs")
+    @ConfigKey(
+        description =
+            "Whether to use StartTLS on ldap:// URLs; written at every start from localconfig with"
+                + " the same rule mailbox uses",
+        ifNotPresent = "No StartTLS on ldap:// URLs")
     public static final String LDAP_STARTTLS = "carbonio.ldap.starttls";
   }
 
@@ -25,11 +33,14 @@ public final class UserManagementServiceConfig {
 
     @ConfigKey(
         description =
-            "Seconds a /myself entry stays cached, never longer than the remaining token validity;"
-                + " 0 disables the cache")
+            "Max time to live of the cached current-user information, in seconds, capped by the"
+                + " remaining validity of the token; 0 or a negative value disables the cache")
     public static final String CACHE_USERMYSELF_TTL = "cache.usermyself-ttl";
 
-    @ConfigKey(description = "Seconds a user entry stays cached; 0 disables the cache")
+    @ConfigKey(
+        description =
+            "Time to live of the cached user information, in seconds; 0 or a negative value"
+                + " disables the cache")
     public static final String CACHE_USERINFO_TTL = "cache.userinfo-ttl";
 
     @ConfigKey(
@@ -42,7 +53,9 @@ public final class UserManagementServiceConfig {
         ifNotPresent = "The service does not start")
     public static final String LDAP_PASSWORD = "ldap-password";
 
-    @ConfigKey(ifNotPresent = "Searches from the root DSE")
+    @ConfigKey(
+        description = "Base DN of the LDAP searches",
+        ifNotPresent = "Searches from the root DSE")
     public static final String LDAP_BASE_DN = "ldap.base-dn";
   }
 

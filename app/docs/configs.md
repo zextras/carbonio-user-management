@@ -1,17 +1,44 @@
 # Default Configuration
 
+## Sidecar Config
+
+Overridable by `/etc/zextras/service-discover/carbonio-user-management.env`, one `KEY=value` per line.
+Invalid values are ignored and the default is used.
+The service-discover hcl is generated from a packaged template by `carbonio-user-management-setup`, which applies the changes: do not edit the hcl by hand.
+
+| Key | Default | Description |
+| --- | ------- | ----------- |
+| `CHECK_TIMEOUT` | `1s` | Timeout of the Consul health check |
+| `CHECK_INTERVAL` | `5s` | Interval between two Consul health checks |
+
+## Logging Config
+
+Logs are visible by default with `journalctl -u carbonio-user-management`.
+
+Overridable by `/etc/carbonio/user-management/config.properties`
+
+| Key | Default | Description |
+| --- | ------- | ----------- |
+| `quarkus.log.level` | `INFO` | Root log level: OFF, FATAL, ERROR, WARN, INFO, DEBUG, TRACE or ALL |
+| `quarkus.log.console.format` | `%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n` | Format of the console lines (journald); %d{...} sets the date and time |
+| `quarkus.log.file.enabled` | `false` | Enables the log file |
+| `quarkus.log.file.path` | `quarkus.log` | Path of the log file; must be absolute and writable by the user the service runs as, e.g. /var/log/carbonio/user-management/user-management.log; the relative default resolves against / and cannot be written |
+| `quarkus.log.file.format` | `%d{yyyy-MM-dd HH:mm:ss,SSS} %h %N[%i] %-5p [%c{3.}] (%t) %s%e%n` | Format of the log file lines; %d{...} sets the date and time |
+| `quarkus.log.file.rotation.max-file-size` | `10M` | Size at which the log file is rotated |
+| `quarkus.log.file.rotation.max-backup-index` | `5` | Number of rotated log files kept |
+
 ## Networking Config
 
 Overridable by `/etc/carbonio/user-management/config.properties`
 
-| Key | Default | If not set |
-| --- | ------- | ---------- |
-| `carbonio.ldap.starttls` | *(not set)* | No StartTLS on ldap:// URLs |
-| `carbonio.ldap.url` | *(not set)* | The service does not start |
-| `carbonio.service-discover.host` | `127.0.0.1` |  |
-| `carbonio.service-discover.port` | `8500` |  |
-| `carbonio.service.host` | `127.78.0.5` |  |
-| `carbonio.service.port` | `10000` |  |
+| Key | Default | If not set | Description |
+| --- | ------- | ---------- | ----------- |
+| `carbonio.ldap.starttls` | *(not set)* | No StartTLS on ldap:// URLs | Whether to use StartTLS on ldap:// URLs; written at every start from localconfig with the same rule mailbox uses |
+| `carbonio.ldap.url` | *(not set)* | The service does not start | LDAP server URLs, space separated; written at every start from the localconfig key ldap_url by /usr/libexec/carbonio-user-management/ldap-config |
+| `carbonio.service-discover.host` | `127.0.0.1` |  | Host of the local Consul agent |
+| `carbonio.service-discover.port` | `8500` |  | HTTP port of the local Consul agent |
+| `carbonio.service.host` | `127.78.0.5` |  | Address the HTTP server of the service binds to |
+| `carbonio.service.port` | `10000` |  | Port the HTTP server of the service listens on |
 
 ## Application Config
 
@@ -19,11 +46,11 @@ Overridable by Consul KV
 
 | Key | Default | If not set | Description |
 | --- | ------- | ---------- | ----------- |
-| `carbonio-user-management/cache/userinfo-ttl` | `900` |  | Seconds a user entry stays cached; 0 disables the cache |
-| `carbonio-user-management/cache/usermyself-ttl` | `900` |  | Seconds a /myself entry stays cached, never longer than the remaining token validity; 0 disables the cache |
+| `carbonio-user-management/cache/userinfo-ttl` | `900` |  | Time to live of the cached user information, in seconds; 0 or a negative value disables the cache |
+| `carbonio-user-management/cache/usermyself-ttl` | `900` |  | Max time to live of the cached current-user information, in seconds, capped by the remaining validity of the token; 0 or a negative value disables the cache |
 | `carbonio-user-management/ldap-password` | *(not set)* | The service does not start | LDAP bind password, written by carbonio-user-management-setup |
 | `carbonio-user-management/ldap-username` | *(not set)* | The service does not start | LDAP bind DN, written by carbonio-user-management-setup |
-| `carbonio-user-management/ldap/base-dn` | *(not set)* | Searches from the root DSE |  |
+| `carbonio-user-management/ldap/base-dn` | *(not set)* | Searches from the root DSE | Base DN of the LDAP searches |
 | `carbonio-user-management/server/idle-timeout` | *(not set)* | Quarkus default: 30 minutes | Idle HTTP connection timeout, in seconds |
 | `carbonio-user-management/server/max-connections` | *(not set)* | Quarkus default: no limit | Max concurrent HTTP connections accepted by the server |
 | `carbonio-user-management/server/max-threads` | *(not set)* | Quarkus default: max(8 x CPUs, 200) | Max threads of the Quarkus worker pool that runs blocking HTTP endpoints and GraphQL; service-specific pools are not affected |

@@ -12,7 +12,7 @@ SPDX-License-Identifier: AGPL-3.0-only
   <parent>
     <groupId>com.zextras.carbonio.quarkus</groupId>
     <artifactId>carbonio-quarkus-extensions-rest-sdk-parent</artifactId>
-    <version>1.17.0</version>
+    <version>1.18.0</version>
     <relativePath/>
   </parent>
 
@@ -22,8 +22,9 @@ SPDX-License-Identifier: AGPL-3.0-only
   <name>Carbonio User Management - REST SDK</name>
 
   <properties>
-    <revision>0.0.0</revision>
-    <changelist>-SNAPSHOT</changelist>
+    <!-- Keep equal to the root pom's revision/changelist (own parent; .releaserc.json writes both) -->
+    <revision>1.4.19</revision>
+    <changelist>-1</changelist>
 
     <sdk.openapi.spec>${project.basedir}/../app/docs/openapi.yaml</sdk.openapi.spec>
     <sdk.base.package>com.zextras.carbonio.user_management.sdk</sdk.base.package>
