@@ -218,7 +218,8 @@ public class CachedDirectory {
     Entry entry = account.entry();
     List<String> addresses = new ArrayList<>();
     addresses.add(AccountResolver.accountName(entry));
-    for (String attribute : List.of(ZimbraAttributes.MAIL_ALIAS, ZimbraAttributes.OLD_MAIL_ADDRESS)) {
+    for (String attribute :
+        List.of(ZimbraAttributes.MAIL_ALIAS, ZimbraAttributes.OLD_MAIL_ADDRESS)) {
       String[] values = entry.getAttributeValues(attribute);
       if (values != null) {
         addresses.addAll(Arrays.asList(values));

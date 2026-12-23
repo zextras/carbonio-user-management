@@ -92,7 +92,8 @@ class AuthTokenVerifierTest {
     var verified = verify(token("0", KEY_HEX, claims()));
 
     assertThat(verified).isPresent();
-    assertThat(verified.get().account().entry().getAttributeValue("zimbraId")).isEqualTo(ACCOUNT_ID);
+    assertThat(verified.get().account().entry().getAttributeValue("zimbraId"))
+        .isEqualTo(ACCOUNT_ID);
     assertThat(verified.get().expiresAt()).isEqualTo(NOW + 60_000);
     assertThat(verified.get().anyAdmin()).isFalse();
   }
@@ -358,7 +359,8 @@ class AuthTokenVerifierTest {
     server.modify(
         "uid=user," + BASE,
         new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
-        new Modification(ModificationType.ADD, "zimbraAuthTokens", "99|" + (NOW + 1) + "|carbonio"));
+        new Modification(
+            ModificationType.ADD, "zimbraAuthTokens", "99|" + (NOW + 1) + "|carbonio"));
 
     assertThat(verify(token)).isPresent();
     nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));

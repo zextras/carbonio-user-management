@@ -356,9 +356,7 @@ class LdapUserDirectoryTest {
     private UserMyself myself(String id) throws Exception {
       CachedDirectory cached = cachedOver(ldap());
       return UserMapper.toUserMyself(
-          new AccountResolver(cached)
-              .resolve(
-                  ldap().accountById(id).orElseThrow()),
+          new AccountResolver(cached).resolve(ldap().accountById(id).orElseThrow()),
           cached::serverByName);
     }
 

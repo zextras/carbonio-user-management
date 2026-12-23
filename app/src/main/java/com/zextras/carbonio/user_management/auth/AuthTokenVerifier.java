@@ -69,8 +69,7 @@ public class AuthTokenVerifier {
       logger.debug("Auth token validity value mismatch on account {}", token.accountId());
       return Optional.empty();
     }
-    return Optional.of(
-        new VerifiedToken(account.get(), token.expiresAt(), token.anyAdmin()));
+    return Optional.of(new VerifiedToken(account.get(), token.expiresAt(), token.anyAdmin()));
   }
 
   private static boolean knowsKeyVersion(String encoded, Entry config) {

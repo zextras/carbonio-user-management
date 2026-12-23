@@ -14,8 +14,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
-import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
+import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Duration;
@@ -114,8 +114,10 @@ class UserServiceCoalesceTest {
     UserInfo response2 = userInfo("user-2", "u2@x.com");
 
     AtomicInteger callCount = new AtomicInteger(0);
-    when(directory.byId("user-1")).thenReturn(Optional.of(new UserEntry(response1, List.of(), Duration.ofMinutes(15))));
-    when(directory.byId("user-2")).thenReturn(Optional.of(new UserEntry(response2, List.of(), Duration.ofMinutes(15))));
+    when(directory.byId("user-1"))
+        .thenReturn(Optional.of(new UserEntry(response1, List.of(), Duration.ofMinutes(15))));
+    when(directory.byId("user-2"))
+        .thenReturn(Optional.of(new UserEntry(response2, List.of(), Duration.ofMinutes(15))));
 
     // Launch both calls in parallel
     CompletableFuture<Optional<UserInfo>> call1 =
@@ -151,7 +153,8 @@ class UserServiceCoalesceTest {
               loads.incrementAndGet();
               leaderStarted.countDown();
               release.await(10, TimeUnit.SECONDS);
-              return Optional.of(new UserEntry(userInfo("user-1", "u@x.com"), List.of(), Duration.ofMinutes(15)));
+              return Optional.of(
+                  new UserEntry(userInfo("user-1", "u@x.com"), List.of(), Duration.ofMinutes(15)));
             });
 
     CompletableFuture<Optional<UserInfo>> leader =
@@ -197,8 +200,7 @@ class UserServiceCoalesceTest {
   @Test
   void theLeaderChecksTheCacheAgainBeforeLoading() {
     UserInfo cached = userInfo("user-1", "u@x.com");
-    when(userInfoCache.getByUserId("user-1"))
-        .thenReturn(Optional.empty(), Optional.of(cached));
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty(), Optional.of(cached));
 
     Optional<UserInfo> result = userService.getUserById("user-1");
 

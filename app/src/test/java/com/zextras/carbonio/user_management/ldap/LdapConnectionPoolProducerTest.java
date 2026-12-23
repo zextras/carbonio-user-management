@@ -34,8 +34,7 @@ class LdapConnectionPoolProducerTest {
     try {
       LdapDirectory directory = new LdapDirectory(pool, "dc=root");
 
-      assertThatThrownBy(() -> directory.accountById("any"))
-          .isInstanceOf(DirectoryException.class);
+      assertThatThrownBy(() -> directory.accountById("any")).isInstanceOf(DirectoryException.class);
       assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);
     } finally {
       producer.close(pool);
@@ -82,7 +81,8 @@ class LdapConnectionPoolProducerTest {
   private static LdapConnectionPoolProducer producerWithUrls(String url, String masterUrl) {
     NetworkingConfigService networking = mock(NetworkingConfigService.class);
     when(networking.get(NetworkingConfig.LDAP_URL)).thenReturn(Optional.of(url));
-    when(networking.get(NetworkingConfig.LDAP_MASTER_URL)).thenReturn(Optional.ofNullable(masterUrl));
+    when(networking.get(NetworkingConfig.LDAP_MASTER_URL))
+        .thenReturn(Optional.ofNullable(masterUrl));
     when(networking.get(NetworkingConfig.LDAP_STARTTLS)).thenReturn(Optional.empty());
     ApplicationConfigService application = mock(ApplicationConfigService.class);
     when(application.get(ApplicationConfig.LDAP_USERNAME))
@@ -105,7 +105,8 @@ class LdapConnectionPoolProducerTest {
   @Test
   void theMainPoolIsTheMasterPoolWhenTheMasterUrlIsTheSame() throws Exception {
     LdapConnectionPoolProducer producer =
-        producerWithUrls("ldap://127.0.0.1:1 ldap://127.0.0.1:2", "ldap://127.0.0.1:1  ldap://127.0.0.1:2");
+        producerWithUrls(
+            "ldap://127.0.0.1:1 ldap://127.0.0.1:2", "ldap://127.0.0.1:1  ldap://127.0.0.1:2");
     LDAPConnectionPool main = producer.ldapConnectionPool();
     try {
       assertThat(producer.ldapMasterConnectionPool(main)).isSameAs(main);
@@ -115,19 +116,22 @@ class LdapConnectionPoolProducerTest {
   }
 
   @Test
-  void aDifferentMasterUrlGetsItsOwnPoolWithTheSameSettings() throws Exception {
+  void aDifferentMasterUrlGetsItsOwnSmallPoolWithTheSameOptions() throws Exception {
     LdapConnectionPoolProducer producer =
         producerWithUrls("ldap://127.0.0.1:1", "ldap://127.0.0.1:2");
     LDAPConnectionPool main = producer.ldapConnectionPool();
     LDAPConnectionPool master = producer.ldapMasterConnectionPool(main);
     try {
       assertThat(master).isNotSameAs(main);
-      assertThat(master.getMaximumAvailableConnections())
-          .isEqualTo(main.getMaximumAvailableConnections());
-      assertThat(master.getCreateIfNecessary()).isEqualTo(main.getCreateIfNecessary());
-      assertThat(master.getMaxWaitTimeMillis()).isEqualTo(main.getMaxWaitTimeMillis());
-      assertThat(master.retryFailedOperationsDueToInvalidConnections())
-          .isEqualTo(main.retryFailedOperationsDueToInvalidConnections());
+      assertThat(main.getMaximumAvailableConnections()).isEqualTo(20);
+      assertThat(master.getMaximumAvailableConnections()).isEqualTo(2);
+      for (LDAPConnectionPool pool : new LDAPConnectionPool[] {main, master}) {
+        assertThat(pool.getCreateIfNecessary()).isFalse();
+        assertThat(pool.getMaxWaitTimeMillis()).isEqualTo(10_000);
+        assertThat(pool.getHealthCheckIntervalMillis()).isEqualTo(30_000);
+        assertThat(pool.getHealthCheck()).isInstanceOf(ConnectionLossHealthCheck.class);
+        assertThat(pool.retryFailedOperationsDueToInvalidConnections()).isTrue();
+      }
     } finally {
       master.close();
       main.close();

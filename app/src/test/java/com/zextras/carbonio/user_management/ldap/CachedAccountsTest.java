@@ -151,8 +151,7 @@ class CachedAccountsTest {
     List<UserEntry> users = directory.byIds(List.of(ONE, TWO, THREE));
 
     assertThat(users).hasSize(3);
-    List<String> searches =
-        counting.reads().stream().filter(r -> r.contains("zimbraId=")).toList();
+    List<String> searches = counting.reads().stream().filter(r -> r.contains("zimbraId=")).toList();
     assertThat(searches).hasSize(1);
     assertThat(searches.getFirst()).contains(TWO).contains(THREE).doesNotContain(ONE);
   }

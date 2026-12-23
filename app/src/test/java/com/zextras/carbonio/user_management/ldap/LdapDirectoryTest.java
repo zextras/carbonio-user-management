@@ -67,14 +67,12 @@ class LdapDirectoryTest {
 
   @Test
   void aBatchReturnsOneEntryPerRequestedId() {
-    assertThat(directory.accountsByIds(List.of("id-1", "id-2", "absent")))
-        .hasSize(2);
+    assertThat(directory.accountsByIds(List.of("id-1", "id-2", "absent"))).hasSize(2);
   }
 
   @Test
   void aBatchMatchingMoreEntriesThanIdsIsAnError() {
-    assertThatThrownBy(
-            () -> directory.accountsByIds(List.of("id-1", "id-dup")))
+    assertThatThrownBy(() -> directory.accountsByIds(List.of("id-1", "id-dup")))
         .isInstanceOf(AmbiguousMatchException.class);
   }
 

@@ -91,10 +91,10 @@ public class UserService {
 
     // Coalesce concurrent lookups for the same token
     return coalesce(
-            bypassCache ? inflightMyselfBypass : inflightMyself,
-            token,
-            () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
-            () -> loadUserMyself(token));
+        bypassCache ? inflightMyselfBypass : inflightMyself,
+        token,
+        () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
+        () -> loadUserMyself(token));
   }
 
   private Optional<UserMyself> loadUserMyself(String token) {

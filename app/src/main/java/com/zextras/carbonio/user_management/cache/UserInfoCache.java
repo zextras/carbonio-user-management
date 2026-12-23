@@ -107,10 +107,7 @@ public class UserInfoCache {
         .policy()
         .expireVariably()
         .orElseThrow()
-        .put(
-            userInfo.userId(),
-            new Cached(userInfo, Set.copyOf(addresses)),
-            ttl);
+        .put(userInfo.userId(), new Cached(userInfo, Set.copyOf(addresses)), ttl);
     addresses.forEach(address -> addressToUserId.put(address, userInfo.userId()));
   }
 

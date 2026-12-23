@@ -60,8 +60,8 @@ public class UserResource {
    * entry lives for the whole remaining token lifetime up to {@code cache.ttl}. The account data
    * comes from the account cache, not from a forced LDAP read. It is deliberately a boolean query
    * parameter and not {@code Cache-Control: no-cache}: the generated SDK turns a header parameter
-   * into a second {@code String} argument next to the token, which swaps silently at the call
-   * site, while a boolean cannot. The result is still written back to the cache.
+   * into a second {@code String} argument next to the token, which swaps silently at the call site,
+   * while a boolean cannot. The result is still written back to the cache.
    */
   @GET
   @Path("/myself")
