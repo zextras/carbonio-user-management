@@ -38,6 +38,7 @@ trap 'rm -f "${tmp}"' EXIT
 if [[ -x ${configd} || -x ${zmlocalconfig} ]]; then
   {
     property networking-config.carbonio.ldap.url "$(lc ldap_url)"
+    property networking-config.carbonio.ldap.master-url "$(lc ldap_master_url)"
     if [[ $(lc ldap_starttls_supported) == 1 && $(lc ldap_starttls_required) != false &&
       $(lc zimbra_require_interprocess_security) == 1 ]]; then
       property networking-config.carbonio.ldap.starttls true

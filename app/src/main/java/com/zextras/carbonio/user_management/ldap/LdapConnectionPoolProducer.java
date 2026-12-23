@@ -1,6 +1,8 @@
 package com.zextras.carbonio.user_management.ldap;
 
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_CONNECT_TIMEOUT_MILLIS;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_MAX_POOL_SIZE;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MAX_POOL_SIZE;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_MAX_WAIT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_SIZE;
@@ -21,6 +23,7 @@ import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import java.util.Arrays;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,12 +59,7 @@ public class LdapConnectionPoolProducer {
             applicationConfigService.get(ApplicationConfig.LDAP_PASSWORD).orElse(null),
             ApplicationConfig.LDAP_PASSWORD);
 
-    boolean startTls =
-        networkingConfigService
-                .get(NetworkingConfig.LDAP_STARTTLS)
-                .map(Boolean::parseBoolean)
-                .orElse(false)
-            && !LdapServers.isLdaps(urls);
+    boolean startTls = startTls(urls);
 
     logger.info("Connecting to LDAP at {} as {} (StartTLS: {})", urls, bindDn, startTls);
     return newPool(
@@ -108,8 +106,57 @@ public class LdapConnectionPoolProducer {
     return pool;
   }
 
+  @Produces
+  @Singleton
+  @LdapMaster
+  public LDAPConnectionPool ldapMasterConnectionPool(LDAPConnectionPool main)
+      throws LDAPException {
+    String masterUrls = networkingConfigService.get(NetworkingConfig.LDAP_MASTER_URL).orElse(null);
+    String urls = networkingConfigService.get(NetworkingConfig.LDAP_URL).orElse(null);
+    if (masterUrls == null || masterUrls.isBlank() || sameUrls(masterUrls, urls)) {
+      return main;
+    }
+    String bindDn =
+        required(
+            applicationConfigService.get(ApplicationConfig.LDAP_USERNAME).orElse(null),
+            ApplicationConfig.LDAP_USERNAME);
+    String bindPassword =
+        required(
+            applicationConfigService.get(ApplicationConfig.LDAP_PASSWORD).orElse(null),
+            ApplicationConfig.LDAP_PASSWORD);
+    boolean startTls = startTls(masterUrls);
+
+    logger.info("Connecting to the LDAP master at {} (StartTLS: {})", masterUrls, startTls);
+    return newPool(
+        masterUrls,
+        bindDn,
+        bindPassword,
+        startTls,
+        LDAP_MASTER_POOL_SIZE,
+        LDAP_MASTER_MAX_POOL_SIZE,
+        LDAP_RESPONSE_TIMEOUT_MILLIS,
+        LDAP_POOL_MAX_WAIT_MILLIS);
+  }
+
   public void close(@Disposes LDAPConnectionPool pool) {
     pool.close();
+  }
+
+  public void closeMaster(@Disposes @LdapMaster LDAPConnectionPool pool) {
+    pool.close();
+  }
+
+  private boolean startTls(String urls) {
+    return networkingConfigService
+            .get(NetworkingConfig.LDAP_STARTTLS)
+            .map(Boolean::parseBoolean)
+            .orElse(false)
+        && !LdapServers.isLdaps(urls);
+  }
+
+  private static boolean sameUrls(String first, String second) {
+    return second != null
+        && Arrays.equals(first.trim().split("[\\s,]+"), second.trim().split("[\\s,]+"));
   }
 
   private static String required(String value, String key) {

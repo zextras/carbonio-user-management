@@ -58,7 +58,7 @@ public class AuthTokenVerifier {
       return Optional.empty();
     }
     if (token.isZimbraUser() && !isRegistered(account.get().entry(), token.tokenId())) {
-      account = cachedDirectory.reloadSessionAccount(token.accountId(), null);
+      account = cachedDirectory.reloadSessionAccount(token.accountId(), null, true);
       if (account.isEmpty() || !isRegistered(account.get().entry(), token.tokenId())) {
         logger.debug("Auth token not registered on account {}", token.accountId());
         return Optional.empty();
@@ -178,8 +178,9 @@ public class AuthTokenVerifier {
         || (highestReloadedFor != null && highestReloadedFor >= tokenValue)) {
       return Optional.empty();
     }
+    // replica, like mailbox Account.checkAuthTokenValidityValue
     return cachedDirectory
-        .reloadSessionAccount(token.accountId(), tokenValue)
+        .reloadSessionAccount(token.accountId(), tokenValue, false)
         .filter(reloaded -> validityValue(reloaded.entry()) == tokenValue);
   }
 

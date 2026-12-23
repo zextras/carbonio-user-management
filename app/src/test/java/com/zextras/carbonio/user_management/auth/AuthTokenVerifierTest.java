@@ -39,6 +39,7 @@ class AuthTokenVerifierTest {
   private AuthTokenVerifier verifier;
   private CachedDirectory cachedDirectory;
   private CountingLdap counting;
+  private CountingLdap masterCounting;
   private final AtomicLong nanos = new AtomicLong();
 
   private Optional<AuthTokenVerifier.VerifiedToken> verify(String token) {
@@ -67,11 +68,12 @@ class AuthTokenVerifierTest {
         "zimbraAuthTokens: 12345|" + (NOW + 3_600_000) + "|carbonio",
         "zimbraAuthTokenValidityValue: 2");
     counting = new CountingLdap(server.getConnectionPool(1));
+    masterCounting = new CountingLdap(server.getConnectionPool(1));
     buildVerifier(900);
   }
 
   private void buildVerifier(long ttlSeconds) {
-    LdapDirectory directory = new LdapDirectory(counting.ldap(), BASE);
+    LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
     Ticker ticker = () -> nanos.get();
     CachedDirectory cached =
         new CachedDirectory(directory, TestCacheSettings.of(ttlSeconds, ticker), ticker);
@@ -230,6 +232,10 @@ class AuthTokenVerifierTest {
   }
 
   private long accountReads() {
+    return replicaAccountReads() + masterCounting.reads("zimbraId=" + ACCOUNT_ID);
+  }
+
+  private long replicaAccountReads() {
     return counting.reads("zimbraId=" + ACCOUNT_ID);
   }
 
@@ -368,6 +374,30 @@ class AuthTokenVerifierTest {
     verify(token("0", KEY_HEX, claims()));
 
     assertThat(accountReads()).isEqualTo(1);
+  }
+
+  @Test
+  void aTokenRegisteredAfterTheAccountWasCachedIsReloadedFromTheMasterOnly() throws Exception {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    register("777");
+    counting.reset();
+
+    assertThat(verify(token("0", KEY_HEX, claimsWith("777", "2")))).isPresent();
+
+    assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
+    assertThat(replicaAccountReads()).isZero();
+  }
+
+  @Test
+  void aHigherValidityValueIsReloadedFromTheReplicaOnly() throws Exception {
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+    setValidityValue("3");
+    counting.reset();
+
+    assertThat(verify(token("0", KEY_HEX, claimsWith("12345", "3")))).isPresent();
+
+    assertThat(replicaAccountReads()).isEqualTo(1);
+    assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isZero();
   }
 
   @Test

@@ -22,6 +22,15 @@ public final class UserManagementServiceConfig {
 
     @ConfigKey(
         description =
+            "LDAP master URLs, space separated, used only to reload an account when an auth token"
+                + " is not registered on its cached copy (mailbox reloads it from the master);"
+                + " written at every start from the localconfig key ldap_master_url by"
+                + " /usr/libexec/carbonio-user-management/ldap-config",
+        ifNotPresent = "The main LDAP URLs are used")
+    public static final String LDAP_MASTER_URL = "carbonio.ldap.master-url";
+
+    @ConfigKey(
+        description =
             "Whether to use StartTLS on ldap:// URLs; written at every start from localconfig with"
                 + " the same rule mailbox uses",
         ifNotPresent = "No StartTLS on ldap:// URLs")
@@ -63,6 +72,8 @@ public final class UserManagementServiceConfig {
 
   public static final int LDAP_POOL_SIZE = 5;
   public static final int LDAP_MAX_POOL_SIZE = 20;
+  public static final int LDAP_MASTER_POOL_SIZE = 1;
+  public static final int LDAP_MASTER_MAX_POOL_SIZE = 2;
   public static final int LDAP_CONNECT_TIMEOUT_MILLIS = 5_000;
   public static final long LDAP_RESPONSE_TIMEOUT_MILLIS = 10_000;
   public static final long LDAP_POOL_MAX_WAIT_MILLIS = 10_000;

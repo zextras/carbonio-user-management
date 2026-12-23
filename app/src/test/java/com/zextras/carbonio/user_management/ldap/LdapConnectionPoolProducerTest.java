@@ -1,5 +1,6 @@
 package com.zextras.carbonio.user_management.ldap;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -75,6 +76,61 @@ class LdapConnectionPoolProducerTest {
   private static int closedPort() throws IOException {
     try (ServerSocket socket = new ServerSocket(0)) {
       return socket.getLocalPort();
+    }
+  }
+
+  private static LdapConnectionPoolProducer producerWithUrls(String url, String masterUrl) {
+    NetworkingConfigService networking = mock(NetworkingConfigService.class);
+    when(networking.get(NetworkingConfig.LDAP_URL)).thenReturn(Optional.of(url));
+    when(networking.get(NetworkingConfig.LDAP_MASTER_URL)).thenReturn(Optional.ofNullable(masterUrl));
+    when(networking.get(NetworkingConfig.LDAP_STARTTLS)).thenReturn(Optional.empty());
+    ApplicationConfigService application = mock(ApplicationConfigService.class);
+    when(application.get(ApplicationConfig.LDAP_USERNAME))
+        .thenReturn(Optional.of("uid=carbonio-user-management,cn=appaccts,cn=zimbra"));
+    when(application.get(ApplicationConfig.LDAP_PASSWORD)).thenReturn(Optional.of("secret"));
+    return new LdapConnectionPoolProducer(networking, application);
+  }
+
+  @Test
+  void theMainPoolIsTheMasterPoolWhenNoMasterUrlIsConfigured() throws Exception {
+    LdapConnectionPoolProducer producer = producerWithUrls("ldap://127.0.0.1:1", null);
+    LDAPConnectionPool main = producer.ldapConnectionPool();
+    try {
+      assertThat(producer.ldapMasterConnectionPool(main)).isSameAs(main);
+    } finally {
+      main.close();
+    }
+  }
+
+  @Test
+  void theMainPoolIsTheMasterPoolWhenTheMasterUrlIsTheSame() throws Exception {
+    LdapConnectionPoolProducer producer =
+        producerWithUrls("ldap://127.0.0.1:1 ldap://127.0.0.1:2", "ldap://127.0.0.1:1  ldap://127.0.0.1:2");
+    LDAPConnectionPool main = producer.ldapConnectionPool();
+    try {
+      assertThat(producer.ldapMasterConnectionPool(main)).isSameAs(main);
+    } finally {
+      main.close();
+    }
+  }
+
+  @Test
+  void aDifferentMasterUrlGetsItsOwnSmallPoolWithTheSameLimits() throws Exception {
+    LdapConnectionPoolProducer producer =
+        producerWithUrls("ldap://127.0.0.1:1", "ldap://127.0.0.1:2");
+    LDAPConnectionPool main = producer.ldapConnectionPool();
+    LDAPConnectionPool master = producer.ldapMasterConnectionPool(main);
+    try {
+      assertThat(master).isNotSameAs(main);
+      assertThat(master.getMaximumAvailableConnections()).isEqualTo(2);
+      assertThat(main.getMaximumAvailableConnections()).isEqualTo(20);
+      assertThat(master.getCreateIfNecessary()).isFalse();
+      assertThat(master.getMaxWaitTimeMillis()).isEqualTo(10_000);
+      assertThat(master.getHealthCheck()).isInstanceOf(ConnectionLossHealthCheck.class);
+      assertThat(master.retryFailedOperationsDueToInvalidConnections()).isTrue();
+    } finally {
+      master.close();
+      main.close();
     }
   }
 }

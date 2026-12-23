@@ -76,20 +76,38 @@ public class LdapDirectory {
           UserMapper.SETTING_ATTRIBUTES);
 
   private final LDAPInterface ldap;
+  private final LDAPInterface master;
   private final String baseDn;
 
   @Inject
-  public LdapDirectory(LDAPConnectionPool pool, ApplicationConfigService configService) {
-    this(pool, configService.get(ApplicationConfig.LDAP_BASE_DN).orElse(""));
+  public LdapDirectory(
+      LDAPConnectionPool pool,
+      @LdapMaster LDAPConnectionPool master,
+      ApplicationConfigService configService) {
+    this(pool, master, configService.get(ApplicationConfig.LDAP_BASE_DN).orElse(""));
   }
 
   public LdapDirectory(LDAPInterface ldap, String baseDn) {
+    this(ldap, ldap, baseDn);
+  }
+
+  public LdapDirectory(LDAPInterface ldap, LDAPInterface master, String baseDn) {
     this.ldap = ldap;
+    this.master = master;
     this.baseDn = baseDn;
   }
 
   public Optional<Entry> accountById(String id) {
+    return accountById(ldap, id);
+  }
+
+  public Optional<Entry> accountByIdFromMaster(String id) {
+    return accountById(master, id);
+  }
+
+  private Optional<Entry> accountById(LDAPInterface source, String id) {
     return searchOne(
+        source,
         Filter.createANDFilter(
             Filter.createEqualityFilter(ZimbraAttributes.ID, id), accountClass()),
         ACCOUNT_ATTRIBUTES);
@@ -192,7 +210,11 @@ public class LdapDirectory {
   }
 
   private Optional<Entry> searchOne(Filter filter, List<String> attributes) {
-    List<Entry> entries = search(filter, attributes, 2);
+    return searchOne(ldap, filter, attributes);
+  }
+
+  private Optional<Entry> searchOne(LDAPInterface source, Filter filter, List<String> attributes) {
+    List<Entry> entries = search(source, filter, attributes, 2);
     if (entries.size() > 1) {
       throw new AmbiguousMatchException("More than one entry matches " + filter);
     }
@@ -200,12 +222,17 @@ public class LdapDirectory {
   }
 
   private List<Entry> search(Filter filter, List<String> attributes, int sizeLimit) {
+    return search(ldap, filter, attributes, sizeLimit);
+  }
+
+  private List<Entry> search(
+      LDAPInterface source, Filter filter, List<String> attributes, int sizeLimit) {
     try {
       SearchRequest request =
           new SearchRequest(baseDn, SearchScope.SUB, filter, attributes.toArray(String[]::new));
       request.setTimeLimitSeconds(LDAP_SEARCH_TIME_LIMIT_SECONDS);
       request.setSizeLimit(sizeLimit);
-      return ldap.search(request).getSearchEntries().stream().map(Entry.class::cast).toList();
+      return source.search(request).getSearchEntries().stream().map(Entry.class::cast).toList();
     } catch (LDAPSearchException e) {
       if (e.getResultCode() == ResultCode.SIZE_LIMIT_EXCEEDED) {
         throw new AmbiguousMatchException("More than " + sizeLimit + " entries match " + filter);

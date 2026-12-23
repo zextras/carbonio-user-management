@@ -33,6 +33,7 @@ Overridable by `/etc/carbonio/user-management/config.properties`
 
 | Key | Default | If not set | Description |
 | --- | ------- | ---------- | ----------- |
+| `carbonio.ldap.master-url` | *(not set)* | The main LDAP URLs are used | LDAP master URLs, space separated, used only to reload an account when an auth token is not registered on its cached copy (mailbox reloads it from the master); written at every start from the localconfig key ldap_master_url by /usr/libexec/carbonio-user-management/ldap-config |
 | `carbonio.ldap.starttls` | *(not set)* | No StartTLS on ldap:// URLs | Whether to use StartTLS on ldap:// URLs; written at every start from localconfig with the same rule mailbox uses |
 | `carbonio.ldap.url` | *(not set)* | The service does not start | LDAP server URLs, space separated; written at every start from the localconfig key ldap_url by /usr/libexec/carbonio-user-management/ldap-config |
 | `carbonio.service-discover.host` | `127.0.0.1` |  | Host of the local Consul agent |

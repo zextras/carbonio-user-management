@@ -187,9 +187,11 @@ public class CachedDirectory {
   }
 
   public Optional<SessionAccount> reloadSessionAccount(
-      String id, Integer reloadedForValidityValue) {
+      String id, Integer reloadedForValidityValue, boolean fromMaster) {
+    Optional<Entry> read =
+        fromMaster ? directory.accountByIdFromMaster(id) : directory.accountById(id);
     Optional<SessionAccount> fresh =
-        directory.accountById(id).map(entry -> newSessionAccount(entry, reloadedForValidityValue));
+        read.map(entry -> newSessionAccount(entry, reloadedForValidityValue));
     if (fresh.isPresent()) {
       accounts.put(id, fresh.get());
     } else {
