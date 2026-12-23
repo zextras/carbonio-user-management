@@ -41,7 +41,7 @@ class AuthTokenVerifierTest {
   private final AtomicLong nanos = new AtomicLong();
 
   private Optional<AuthTokenVerifier.VerifiedToken> verify(String token) {
-    return verifier.verify(token, false);
+    return verifier.verify(token);
   }
 
   @BeforeEach
@@ -334,15 +334,28 @@ class AuthTokenVerifierTest {
   }
 
   @Test
-  void bypassCacheReloadsTheAccountAndRefreshesTheCache() throws Exception {
+  void verifyingTheSameTokenAgainReadsTheCachedAccountNotLdap() {
     String token = token("0", KEY_HEX, claims());
     assertThat(verify(token)).isPresent();
     counting.reset();
 
-    assertThat(verifier.verify(token, true)).isPresent();
-    assertThat(accountReads()).isEqualTo(1);
     assertThat(verify(token)).isPresent();
-    assertThat(accountReads()).isEqualTo(1);
+    assertThat(accountReads()).isZero();
+  }
+
+  @Test
+  void aTokenDeregisteredInLdapIsRejectedOnceTheCachedAccountIsRefreshed() throws Exception {
+    String token = token("0", KEY_HEX, claims());
+    assertThat(verify(token)).isPresent();
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
+        new Modification(ModificationType.ADD, "zimbraAuthTokens", "99|" + (NOW + 1) + "|carbonio"));
+
+    assertThat(verify(token)).isPresent();
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+
+    assertThat(verify(token)).isEmpty();
   }
 
   @Test

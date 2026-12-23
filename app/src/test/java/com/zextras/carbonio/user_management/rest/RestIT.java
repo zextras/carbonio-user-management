@@ -61,16 +61,17 @@ class RestIT extends BaseIT {
   // --- Myself cache bypass ---
 
   /**
-   * Proves {@code bypassCache=true} really skips the cache read and goes back to LDAP: the account
-   * is modified behind the service's back, so only a fresh LDAP read can observe the new value. A
-   * fresh token is used so this test owns its own cache entry.
+   * {@code bypassCache=true} skips only the myself cache: the token is verified again against the
+   * cached account of the user, whose data is served from the account cache, with no forced LDAP
+   * read. The token is logged out (deregistered in LDAP) after the account was cached, so the
+   * cached account still lists it until a second token of the user forces the account entry to be
+   * refreshed; from then on a bypass request re-validates the token and answers 401.
    */
   @Test
-  void getMyselfWithBypassCacheRevalidatesAgainstLdap() throws Exception {
+  void getMyselfWithBypassCacheRevalidatesTheTokenAndServesTheAccountCache() throws Exception {
     String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
     MailboxStackTestResource.setTestUserDisplayName("Before Bypass");
     try {
-      // Cold cache: LDAP read #1, result cached under this token
       given()
           .header("ZM_AUTH_TOKEN", token)
           .when()
@@ -80,17 +81,8 @@ class RestIT extends BaseIT {
           .body("info.fullName", equalTo("Before Bypass"));
 
       MailboxStackTestResource.setTestUserDisplayName("After Bypass");
+      soapLogout(token);
 
-      // No bypass: served from cache, still the stale value -> LDAP was NOT read
-      given()
-          .header("ZM_AUTH_TOKEN", token)
-          .when()
-          .get("/internal/users/myself")
-          .then()
-          .statusCode(200)
-          .body("info.fullName", equalTo("Before Bypass"));
-
-      // Bypass: cache read skipped -> LDAP read #2, fresh value
       given()
           .header("ZM_AUTH_TOKEN", token)
           .queryParam("bypassCache", true)
@@ -98,16 +90,24 @@ class RestIT extends BaseIT {
           .get("/internal/users/myself")
           .then()
           .statusCode(200)
-          .body("info.fullName", equalTo("After Bypass"));
+          .body("info.fullName", equalTo("Before Bypass"));
 
-      // The bypass refreshed the entry rather than disabling the cache
+      String other = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
       given()
-          .header("ZM_AUTH_TOKEN", token)
+          .header("ZM_AUTH_TOKEN", other)
           .when()
           .get("/internal/users/myself")
           .then()
           .statusCode(200)
           .body("info.fullName", equalTo("After Bypass"));
+
+      given()
+          .header("ZM_AUTH_TOKEN", token)
+          .queryParam("bypassCache", true)
+          .when()
+          .get("/internal/users/myself")
+          .then()
+          .statusCode(401);
     } finally {
       MailboxStackTestResource.setTestUserDisplayName("");
     }

@@ -53,14 +53,15 @@ public class UserResource {
   }
 
   /**
-   * {@code bypassCache=true} forces the token to be re-validated against LDAP instead of being
-   * answered from {@code UserMyselfCache}. Callers that must not keep honouring a session revoked
-   * meanwhile (password change, "end all sessions") need it, because an entry lives for the whole
-   * remaining token lifetime when {@code cache.usermyself-ttl} is unset. It is deliberately a
-   * boolean query parameter and not {@code Cache-Control: no-cache}: the generated SDK turns a
-   * header parameter into a second {@code String} argument next to the token, which swaps silently
-   * at the call site, while a boolean cannot. The fresh result is still written back to the cache -
-   * this is a per-request read bypass, not a cache disable.
+   * {@code bypassCache=true} skips {@code UserMyselfCache} and verifies the token again against the
+   * cached account of its user (registration in {@code zimbraAuthTokens}, validity value), as
+   * mailbox does on the same request. Callers that must not keep honouring a token revoked
+   * meanwhile (password change, "end all sessions") need it, because a {@code UserMyselfCache}
+   * entry lives for the whole remaining token lifetime up to {@code cache.ttl}. The account data
+   * comes from the account cache, not from a forced LDAP read. It is deliberately a boolean query
+   * parameter and not {@code Cache-Control: no-cache}: the generated SDK turns a header parameter
+   * into a second {@code String} argument next to the token, which swaps silently at the call
+   * site, while a boolean cannot. The result is still written back to the cache.
    */
   @GET
   @Path("/myself")

@@ -212,4 +212,33 @@ class UserServiceCoalesceTest {
     assertThat(userService.getUserByEmail("u@x.com")).contains(cached);
     verify(directory, never()).byEmail(any());
   }
+
+  @Test
+  void aBypassRequestDoesNotJoinANonBypassLoadAndSkipsTheMyselfCache() throws Exception {
+    when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger loads = new AtomicInteger();
+    when(directory.byToken("token-1"))
+        .thenAnswer(
+            inv -> {
+              loads.incrementAndGet();
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return Optional.empty();
+            });
+
+    CompletableFuture<?> nonBypass =
+        CompletableFuture.supplyAsync(() -> userService.getUserMyself("token-1", false));
+    assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
+    CompletableFuture<?> bypass =
+        CompletableFuture.supplyAsync(() -> userService.getUserMyself("token-1", true));
+    Thread.sleep(200);
+    release.countDown();
+    nonBypass.get(10, TimeUnit.SECONDS);
+    bypass.get(10, TimeUnit.SECONDS);
+
+    assertThat(loads.get()).isEqualTo(2);
+    verify(userMyselfCache, times(2)).getByToken("token-1");
+  }
 }

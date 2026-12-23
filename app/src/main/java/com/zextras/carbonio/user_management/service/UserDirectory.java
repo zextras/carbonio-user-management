@@ -15,7 +15,7 @@ public interface UserDirectory {
 
   List<UserEntry> byIds(List<String> userIds);
 
-  Optional<AuthenticatedUser> byToken(String token, boolean bypassCache);
+  Optional<AuthenticatedUser> byToken(String token);
 
   record UserEntry(UserInfo info, List<String> aliases) {}
 

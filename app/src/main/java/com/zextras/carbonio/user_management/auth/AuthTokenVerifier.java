@@ -35,7 +35,7 @@ public class AuthTokenVerifier {
     this.clock = clock;
   }
 
-  public Optional<VerifiedToken> verify(String encoded, boolean bypassCache) {
+  public Optional<VerifiedToken> verify(String encoded) {
     long arrival = cachedDirectory.now();
     Entry config = cachedDirectory.config();
     if (!knowsKeyVersion(encoded, config)) {
@@ -53,10 +53,7 @@ public class AuthTokenVerifier {
       logger.debug("Auth token expired");
       return Optional.empty();
     }
-    Optional<SessionAccount> account =
-        bypassCache
-            ? cachedDirectory.reloadSessionAccount(token.accountId(), null)
-            : cachedDirectory.sessionAccount(token.accountId());
+    Optional<SessionAccount> account = cachedDirectory.sessionAccount(token.accountId());
     if (account.isEmpty()) {
       return Optional.empty();
     }

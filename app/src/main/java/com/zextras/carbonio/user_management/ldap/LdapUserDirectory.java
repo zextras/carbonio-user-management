@@ -66,9 +66,9 @@ public class LdapUserDirectory implements UserDirectory {
   }
 
   @Override
-  public Optional<AuthenticatedUser> byToken(String token, boolean bypassCache) {
+  public Optional<AuthenticatedUser> byToken(String token) {
     return tokenVerifier
-        .verify(token, bypassCache)
+        .verify(token)
         .map(
             verified ->
                 new AuthenticatedUser(

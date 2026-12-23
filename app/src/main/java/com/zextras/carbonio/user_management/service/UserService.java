@@ -73,11 +73,10 @@ public class UserService {
   /**
    * Resolves the caller identity from its auth token.
    *
-   * <p>When {@code bypassCache} is true the cached entry is not read, so the token is always
-   * re-validated against the directory: this is what a caller asks for when it cannot tolerate a
-   * revoked session surviving in cache for the remaining token lifetime. The freshly fetched result
-   * is still written back to the cache, so a bypass refreshes the entry rather than disabling
-   * caching for everyone else.
+   * <p>When {@code bypassCache} is true only {@code UserMyselfCache} is skipped: the token is
+   * verified again against the cached account of its user, with the usual registration and
+   * validity-value reloads, and the result is written back to the cache. The account itself is not
+   * forced out of its cache, like on mailbox, so a bypass never costs an extra LDAP read.
    */
   public Optional<UserMyself> getUserMyself(String token, boolean bypassCache) {
     logger.debug("GetUserMyself requested (bypassCache={})", bypassCache);
@@ -97,7 +96,7 @@ public class UserService {
             bypassCache ? inflightMyselfBypass : inflightMyself,
             token,
             () -> bypassCache ? Optional.empty() : userMyselfCache.getByToken(token),
-            () -> loadUserMyself(token, bypassCache));
+            () -> loadUserMyself(token));
     result.ifPresent(this::safeWarmUserInfoCache);
     return result;
   }
@@ -129,8 +128,8 @@ public class UserService {
     cacheInfo(userInfo);
   }
 
-  private Optional<UserMyself> loadUserMyself(String token, boolean bypassCache) {
-    Optional<AuthenticatedUser> authenticated = directory.byToken(token, bypassCache);
+  private Optional<UserMyself> loadUserMyself(String token) {
+    Optional<AuthenticatedUser> authenticated = directory.byToken(token);
     if (authenticated.isEmpty()) {
       logger.debug("GetUserMyself: token rejected");
       return Optional.empty();
