@@ -46,7 +46,7 @@ SPDX-License-Identifier: AGPL-3.0-only
       <version>${carbonio-quarkus-extensions.version}</version>
     </dependency>
 
-    <!-- Rights catalog (conf/rights, conf/attrs) of the mailbox ACL engine -->
+    <!-- Attribute catalog (conf/attrs) of the mailbox -->
     <dependency>
       <groupId>com.zextras</groupId>
       <artifactId>mailbox-attribute-manager</artifactId>
