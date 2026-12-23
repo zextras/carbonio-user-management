@@ -64,6 +64,9 @@ public final class UserManagementServiceConfig {
   public static final int LDAP_MAX_POOL_SIZE = 20;
   public static final int LDAP_CONNECT_TIMEOUT_MILLIS = 5_000;
   public static final long LDAP_RESPONSE_TIMEOUT_MILLIS = 10_000;
+  public static final long LDAP_POOL_MAX_WAIT_MILLIS = 10_000;
+  public static final int LDAP_SEARCH_TIME_LIMIT_SECONDS =
+      (int) ((LDAP_RESPONSE_TIMEOUT_MILLIS + 999) / 1000);
 
   public static final String AUTH_TOKEN_KEY = "ZM_AUTH_TOKEN";
 
