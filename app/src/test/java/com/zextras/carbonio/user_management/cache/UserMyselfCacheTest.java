@@ -55,21 +55,6 @@ class UserMyselfCacheTest {
   }
 
   @Test
-  void isCacheEnabled_returnsTrueWhenTtlPositive() {
-    assertThat(cache.isCacheEnabled()).isTrue();
-  }
-
-  @Test
-  void isCacheEnabled_returnsFalseWhenTtlZero() {
-    assertThat(cacheWith(0, 100_000).isCacheEnabled()).isFalse();
-  }
-
-  @Test
-  void isCacheEnabled_returnsFalseWhenTtlNegative() {
-    assertThat(cacheWith(-5, 100_000).isCacheEnabled()).isFalse();
-  }
-
-  @Test
   void defaultTtlIsFifteenMinutesWhenTheTokenLastsLonger() {
     long twoDaysMs = TimeUnit.DAYS.toMillis(2);
     cache.put("token-abc", "user-1", sampleMyself(), twoDaysMs);

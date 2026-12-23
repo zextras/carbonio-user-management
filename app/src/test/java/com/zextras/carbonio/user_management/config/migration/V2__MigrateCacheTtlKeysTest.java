@@ -37,16 +37,17 @@ class V2__MigrateCacheTtlKeysTest {
   }
 
   @Test
-  void userinfoTtlBecomesTheSharedTtl() {
-    Probe probe = new Probe();
+  void userinfoTtlIsDroppedWithoutBecomingTheSharedTtl() {
+    for (String old : new String[] {"43200", "0"}) {
+      Probe probe = new Probe();
 
-    probe
-        .entries()
-        .get("carbonio-user-management/cache/userinfo-ttl")
-        .accept("carbonio-user-management/cache/userinfo-ttl", "43200");
+      probe
+          .entries()
+          .get("carbonio-user-management/cache/userinfo-ttl")
+          .accept("carbonio-user-management/cache/userinfo-ttl", old);
 
-    assertThat(probe.written)
-        .containsExactly(Map.entry("carbonio-user-management/cache/ttl", "43200"));
+      assertThat(probe.written).isEmpty();
+    }
   }
 
   @Test

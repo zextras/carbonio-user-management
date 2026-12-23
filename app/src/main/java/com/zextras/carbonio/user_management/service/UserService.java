@@ -168,24 +168,16 @@ public class UserService {
   // -- Cache helpers --
 
   private UserInfo cacheInfo(UserInfo userInfo) {
-    if (!userInfoCache.isCacheEnabled()) {
-      return userInfo;
-    }
     userInfoCache.put(userInfo);
     return userInfo;
   }
 
   private UserInfo cacheEntry(UserEntry entry) {
-    if (userInfoCache.isCacheEnabled()) {
-      userInfoCache.put(entry.info(), entry.aliases());
-    }
+    userInfoCache.put(entry.info(), entry.aliases());
     return entry.info();
   }
 
   private UserMyself cacheMyself(String userId, String token, UserMyself myself, long expiresAt) {
-    if (!userMyselfCache.isCacheEnabled()) {
-      return myself;
-    }
     userMyselfCache.put(token, userId, myself, expiresAt);
     return myself;
   }

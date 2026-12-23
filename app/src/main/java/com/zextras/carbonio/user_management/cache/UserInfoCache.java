@@ -116,10 +116,6 @@ public class UserInfoCache {
     addressToUserId.clear();
   }
 
-  public boolean isCacheEnabled() {
-    return settings.enabled();
-  }
-
   private static String lower(String address) {
     return address.toLowerCase(Locale.ROOT);
   }

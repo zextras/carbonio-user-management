@@ -9,11 +9,14 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
- * Replaces the two cache TTL keys with the single {@code cache/ttl}:
+ * Drops the two old cache TTL keys, the runner deletes them; the single {@code cache/ttl} starts
+ * from its default:
  *
  * <ul>
- *   <li>{@code cache/userinfo-ttl} → {@code cache/ttl}
- *   <li>{@code cache/usermyself-ttl} → dropped, the runner deletes it
+ *   <li>{@code cache/userinfo-ttl} is not copied to {@code cache/ttl}: {@code cache/ttl} now
+ *       applies to every cache and must be positive, so an old 0 or a long user-info value would
+ *       change the behaviour of all of them
+ *   <li>{@code cache/usermyself-ttl} has no replacement
  * </ul>
  */
 public class V2__MigrateCacheTtlKeys extends ConfigMigration {
@@ -28,13 +31,7 @@ public class V2__MigrateCacheTtlKeys extends ConfigMigration {
   @Override
   protected Map<String, BiConsumer<String, String>> applicationMigrations() {
     return Map.of(
-        PREFIX + "cache/userinfo-ttl",
-        this::renameToTtl,
-        PREFIX + "cache/usermyself-ttl",
-        (key, value) -> {});
-  }
-
-  private void renameToTtl(String key, String value) {
-    applicationConfig.set(PREFIX + "cache/ttl", value);
+        PREFIX + "cache/userinfo-ttl", (key, value) -> {},
+        PREFIX + "cache/usermyself-ttl", (key, value) -> {});
   }
 }

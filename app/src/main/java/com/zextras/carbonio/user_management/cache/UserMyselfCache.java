@@ -112,10 +112,6 @@ public class UserMyselfCache {
     userIdToToken.clear();
   }
 
-  public boolean isCacheEnabled() {
-    return settings.enabled();
-  }
-
   /**
    * Returns an epoch-millis expiration timestamp for a new entry, computed as {@code now +
    * min(configTtl, sessionRemainingMs)}. Used by the service layer to pass as {@code expiresAt} to

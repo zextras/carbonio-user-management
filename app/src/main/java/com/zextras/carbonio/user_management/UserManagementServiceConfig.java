@@ -34,8 +34,9 @@ public final class UserManagementServiceConfig {
     @ConfigKey(
         description =
             "Time to live, in seconds, of every cached value (users, COS, domains, servers,"
-                + " global config); a current-user entry never outlives its token; 0 or a negative"
-                + " value disables all caches")
+                + " global config); a current-user entry never outlives its token; it must be"
+                + " positive: 0, a negative or a non-numeric value is logged as a warning and"
+                + " ignored in favour of the default")
     public static final String CACHE_TTL = "cache.ttl";
 
     @ConfigKey(

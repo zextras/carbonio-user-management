@@ -17,11 +17,16 @@ import com.zextras.carbonio.user_management.UserManagementServiceConfig.Applicat
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import org.junit.jupiter.api.Test;
 
 class CacheSettingsTest {
@@ -76,17 +81,65 @@ class CacheSettingsTest {
 
     assertThat(settings.ttlSeconds()).isEqualTo(120);
     assertThat(settings.maxEntries()).isEqualTo(50);
-    assertThat(settings.enabled()).isTrue();
   }
 
   @Test
-  void zeroOrNegativeTtlDisables() {
+  void aNonPositiveOrUnparsableTtlFallsBackToTheDefault() {
+    when(configService.get("cache.max-entries")).thenReturn(Optional.of("50"));
+    for (String invalid : new String[] {"0", "-3", "abc", ""}) {
+      when(configService.get("cache.ttl")).thenReturn(Optional.of(invalid));
+      assertThat(settings().ttlSeconds()).isEqualTo(900);
+    }
+  }
+
+  @Test
+  void aMissingTtlIsTheDefault() {
+    when(configService.get("cache.max-entries")).thenReturn(Optional.of("50"));
+    when(configService.get("cache.ttl")).thenReturn(Optional.empty());
+
+    assertThat(settings().ttlSeconds()).isEqualTo(900);
+  }
+
+  @Test
+  void aRejectedTtlIsWarnedOncePerChangeAndNotOnEveryRefresh() {
     when(configService.get("cache.max-entries")).thenReturn(Optional.of("50"));
     when(configService.get("cache.ttl")).thenReturn(Optional.of("0"));
-    assertThat(settings().enabled()).isFalse();
+    List<LogRecord> warnings = new ArrayList<>();
+    java.util.logging.Logger logger =
+        java.util.logging.Logger.getLogger(CacheSettings.class.getName());
+    Handler handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+              warnings.add(record);
+            }
+          }
 
-    when(configService.get("cache.ttl")).thenReturn(Optional.of("-3"));
-    assertThat(settings().enabled()).isFalse();
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      CacheSettings settings = settings();
+      for (int minute = 0; minute < 5; minute++) {
+        now.set(TimeUnit.MINUTES.toNanos(minute) + TimeUnit.SECONDS.toNanos(minute));
+        assertThat(settings.ttlSeconds()).isEqualTo(900);
+      }
+      assertThat(warnings).hasSize(1);
+
+      when(configService.get("cache.ttl")).thenReturn(Optional.of("abc"));
+      now.addAndGet(TimeUnit.MINUTES.toNanos(2));
+      settings.ttlSeconds();
+      now.addAndGet(TimeUnit.MINUTES.toNanos(2));
+      settings.ttlSeconds();
+      assertThat(warnings).hasSize(2);
+    } finally {
+      logger.removeHandler(handler);
+    }
   }
 
   @Test
@@ -101,8 +154,8 @@ class CacheSettingsTest {
     verify(configService, times(1)).get("cache.ttl");
 
     now.set(TimeUnit.SECONDS.toNanos(61));
-    when(configService.get("cache.ttl")).thenReturn(Optional.of("0"));
-    assertThat(settings.enabled()).isFalse();
+    when(configService.get("cache.ttl")).thenReturn(Optional.of("120"));
+    assertThat(settings.ttlSeconds()).isEqualTo(120);
     verify(configService, times(2)).get("cache.ttl");
   }
 

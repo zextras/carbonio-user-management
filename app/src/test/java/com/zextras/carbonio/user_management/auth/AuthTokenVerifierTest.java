@@ -343,13 +343,13 @@ class AuthTokenVerifierTest {
   }
 
   @Test
-  void readsTheAccountOnEveryCallWhenTheCacheIsDisabled() {
+  void aZeroTtlKeepsTheAccountCachedForTheDefaultTtl() {
     buildVerifier(0);
 
     verify(token("0", KEY_HEX, claims()));
     verify(token("0", KEY_HEX, claims()));
 
-    assertThat(accountReads()).isEqualTo(2);
+    assertThat(accountReads()).isEqualTo(1);
   }
 
   @Test
