@@ -44,25 +44,23 @@ olcAccess: {9}to dn.subtree="cn=groups,cn=zimbra" attrs=zimbraMailAlias,member
 olcAccess: {10}to attrs=entry  by dn.children="cn=admins,cn=zimbra" write  by *
   read
 olcAccess: {11}to attrs=zimbraId,zimbraMailDeliveryAddress,zimbraMailAlias,zim
- braOldMailAddress,zimbraMailForwardingAddress,mail,cn,displayName,zimbraAccou
- ntStatus,zimbraIsExternalVirtualAccount,zimbraCOSId,zimbraIsAdminAccount,zimb
- raIsDelegatedAdminAccount,zimbraIsAdminGroup,zimbraMemberOf,zimbraACE,zimbraM
- ailHost,zimbraPrefLocale,zimbraLocale,zimbraAuthTokens,zimbraAuthTokenValidit
- yValue,zimbraAuthTokenKey,zimbraAuthTokenValidityValueEnabled,zimbraDefaultDo
- mainName,zimbraDomainName,zimbraDomainType,zimbraDomainStatus,zimbraDomainAli
- asTargetId,zimbraDomainDefaultCOSId,zimbraDomainDefaultExternalUserCOSId,zimb
- raPublicServiceHostname,zimbraPublicServiceProtocol,carbonioFeatureFilesAppEn
- abled,carbonioFeatureChatsAppEnabled,carbonioFeatureMailsAppEnabled,carbonioF
- eatureFilesEnabled,carbonioFeatureChatsEnabled,carbonioFeatureMeetingEnabled,
- carbonioFeatureTeamEnabled,carbonioFeatureOTPMgmtEnabled,carbonioFeatureWscEn
- abled,carbonioWscShowMessageReads,carbonioWscShowUsersPresence,carbonioWscVir
- tualBackgroundEnabled,carbonioWscVideoCallEnabled,carbonioWscRecordingEnabled
- ,carbonioWscGroupChatCreation,carbonioWscPrivateChatCreation,carbonioWscAttac
- hmentUpload,carbonioWscMessageDeleteTimeLimit,carbonioWscMessageEditTimeLimit
- ,carbonioWscMaxGroupMembers,carbonioWscMaxRoomPictureSize,carbonioWscMaxAttac
- hmentSize,carbonioWscVirtualBackgroundPath,carbonioFeatureTasksEnabled,carbon
- ioFeatureStoragesEnabled  by dn.base="uid=carbonio-user-management,cn=appacct
- s,cn=zimbra" read  by * +0 break
+ braOldMailAddress,cn,displayName,zimbraAccountStatus,zimbraIsExternalVirtualA
+ ccount,zimbraCOSId,zimbraIsAdminAccount,zimbraMailHost,zimbraPrefLocale,zimbr
+ aLocale,zimbraAuthTokens,zimbraAuthTokenValidityValue,zimbraAuthTokenKey,zimb
+ raAuthTokenValidityValueEnabled,zimbraDefaultDomainName,zimbraDomainName,zimb
+ raDomainType,zimbraDomainAliasTargetId,zimbraDomainDefaultCOSId,zimbraDomainD
+ efaultExternalUserCOSId,zimbraPublicServiceHostname,zimbraPublicServiceProtoc
+ ol,carbonioFeatureFilesAppEnabled,carbonioFeatureChatsAppEnabled,carbonioFeat
+ ureMailsAppEnabled,carbonioFeatureFilesEnabled,carbonioFeatureChatsEnabled,ca
+ rbonioFeatureMeetingEnabled,carbonioFeatureTeamEnabled,carbonioFeatureOTPMgmt
+ Enabled,carbonioFeatureWscEnabled,carbonioWscShowMessageReads,carbonioWscShow
+ UsersPresence,carbonioWscVirtualBackgroundEnabled,carbonioWscVideoCallEnabled
+ ,carbonioWscRecordingEnabled,carbonioWscGroupChatCreation,carbonioWscPrivateC
+ hatCreation,carbonioWscAttachmentUpload,carbonioWscMessageDeleteTimeLimit,car
+ bonioWscMessageEditTimeLimit,carbonioWscMaxGroupMembers,carbonioWscMaxRoomPic
+ tureSize,carbonioWscMaxAttachmentSize,carbonioWscVirtualBackgroundPath,carbon
+ ioFeatureTasksEnabled,carbonioFeatureStoragesEnabled  by dn.base="uid=carboni
+ o-user-management,cn=appaccts,cn=zimbra" read  by * +0 break
 olcLastMod: TRUE
 olcMaxDerefDepth: 15
 olcReadOnly: FALSE
