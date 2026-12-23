@@ -7,15 +7,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Carbonio User Management Service
 
 ## Description
-Quarkus microservice that exposes user profile data (UserInfo, UserMyself) and admin rights checks via REST. Reads everything from LDAP (no mailbox calls) and caches user data in Caffeine.
+Quarkus microservice that exposes user profile data (UserInfo, UserMyself) via REST. Reads everything from LDAP (no mailbox calls) and caches it in Caffeine.
 
 ## Architecture
 - **Multi-module Maven**: `sdk` (REST SDK generated from `app/docs/openapi.yaml`), `app` (Quarkus service)
-- **Cache**: exactly two Caffeine in-process caches, per instance, each capped at `CACHE_MAX_ENTRIES` (100000, Caffeine size eviction) with TTL from Consul KV (`cache.userinfo-ttl`, `cache.usermyself-ttl`, both 900 s by default; a /myself entry never outlives its token; 0 disables); everything else (domain, COS, config, server, grants, groups) is read from LDAP on every request; within one request (e.g. a batch) each domain, COS and the global config is read at most once, and every read asks only for the attributes the code uses (`LdapDirectory.*_ATTRIBUTES`, per use: info, myself, rights; add an attribute there when new code reads it). Feature and capability attributes (`carbonioFeature*`, `carbonioWsc*`, ...) are requested by name from the `mailbox-attribute-manager` catalog (`UserMapper.SETTING_ATTRIBUTES`), so a new one needs the catalog version bump
+- **Cache**: every value mailbox serves from a cache on these paths is cached here too, so UM puts no more load on LDAP than mailbox. All caches are Caffeine, in-process, per instance, `expireAfterWrite` = `cache.ttl` (seconds, default 900; 0 or negative disables all of them) and at most `cache.max-entries` entries each (default 100000, read once at startup); both keys are read through `CacheSettings` (TTL memoized for 60 s, so a Consul change applies without restart). The caches: `UserInfoCache` (by user id, plus an index by lowercased primary email, `zimbraMailAlias` and `zimbraOldMailAddress`), `UserMyselfCache` (by token; TTL is the smaller of `cache.ttl` and the remaining token lifetime), and in `CachedDirectory` COS (by id and by name), domain (by name and by id, missing ones cached too), server (by name, missing ones cached too) and the global config (`cn=config`). Everything read from LDAP asks only for the attributes the code uses (`LdapDirectory.*_ATTRIBUTES`; add an attribute there when new code reads it); the COS projection is one superset serving both info and myself. Within one request (e.g. a batch) `AccountResolver` also memoizes each domain and COS. Feature and capability attributes (`carbonioFeature*`, `carbonioWsc*`, ...) are requested by name from the `mailbox-attribute-manager` catalog (`UserMapper.SETTING_ATTRIBUTES`), so a new one needs the catalog version bump
 - **Upstream**: LDAP only (UnboundID pool), bound as the read-only `uid=carbonio-user-management,cn=appaccts,cn=zimbra` (its ACLs ship with carbonio-directory-server). URL and StartTLS come from localconfig through `package/carbonio-user-management-ldap-config` (ExecStartPre, written to `/run/carbonio-user-management/ldap.properties`); StartTLS follows mailbox's localconfig rule. Bind DN and password are the Consul KV keys `ldap-username` and `ldap-password`, written by `package/carbonio-user-management-ldap-credentials` in pending-setups before the jar `--setup` (which restarts the service): it creates the entry as the LDAP admin and sets the password, nothing else, so the setup does not depend on the order in which packages are upgraded; `--rotate` sets a new password and restarts the service on that node only (the pool keeps the password it started with). At startup `LdapAccessCheck` reads `zimbraAuthTokenKey` of `cn=config,cn=zimbra` and `zimbraId` of the default COS: missing credentials, a rejected password or missing directory-server rules log one error and stop the service, and systemd restarts it every 15 s
-- **Auth tokens**: `/myself` verifies `ZM_AUTH_TOKEN` locally (HmacSHA1 with `zimbraAuthTokenKey`, expiry, `zimbraAuthTokens` registration, validity value)
-- **Rights**: `/internal/rights*` mirrors mailbox carbonio-authz (HardRules, preset and attribute rights, groups, domains, global grant) for account, domain and cos targets; the catalog is the `mailbox-attribute-manager` artifact, keep its version aligned with mailbox
-- **Endpoints**: REST `/internal/users/*`, `/internal/rights*`, `/internal/groups/membership` (mesh-gated, no caller authorization); an LDAP failure answers 424
+- **Auth tokens**: `/myself` verifies `ZM_AUTH_TOKEN` locally (HmacSHA1 with `zimbraAuthTokenKey` from the cached global config, expiry, `zimbraAuthTokens` registration, validity value); a key version missing from the cached config reloads `cn=config` from LDAP once, replaces the cached entry and retries, like mailbox `AuthTokenKey.getVersion`
+- **Endpoints**: REST `/internal/users/*` only: `myself`, `id/{id}`, `email/{email}` and the batch `POST /internal/users` (mesh-gated, no caller authorization); an LDAP failure answers 424
 - **Config**: Consul-backed via `carbonio-quarkus-extensions-bootstrap` (`ApplicationConfigService`)
 - **Coalescing**: Concurrent requests for the same key are deduplicated via `ConcurrentHashMap<String, CompletableFuture>` in `UserService`
 
@@ -23,14 +22,16 @@ Quarkus microservice that exposes user profile data (UserInfo, UserMyself) and a
 ```
 app/src/main/java/com/zextras/carbonio/user_management/
   UserManagementServiceConfig.java   — config keys, constants
-  cache/UserInfoCache.java           — Caffeine cache for UserInfo (by userId + email index)
+  cache/CacheSettings.java           — `cache.ttl` and `cache.max-entries`, shared by every cache
+  cache/TtlCache.java                — Caffeine cache with the shared TTL and size, off when TTL <= 0
+  cache/UserInfoCache.java           — Caffeine cache for UserInfo (by userId + address index)
   cache/UserMyselfCache.java         — Caffeine cache for UserMyself (by token + userId index)
   service/UserService.java           — orchestration: cache → UserDirectory (LDAP) fallback
-  ldap/LdapDirectory.java            — LDAP reads, uncached (every read goes to LDAP), attribute projections
+  ldap/LdapDirectory.java            — raw LDAP reads (uncached), attribute projections
+  ldap/CachedDirectory.java          — cached COS, domain, server, global config; address fixup
+  ldap/AccountResolver.java          — account name (port of mailbox LdapDIT.dnToEmail), domain and COS per request
   ldap/UserMapper.java               — effective COS, locale, features, capabilities as mailbox computes them
   auth/AuthTokenVerifier.java        — local ZM_AUTH_TOKEN verification
-  rights/RightsEvaluator.java        — ACL decisions (mailbox ACLAccessManager semantics)
-  rights/GroupMembershipService.java — is an account in a group (id or address), direct flag
   rest/UserResource.java             — REST endpoint (myself's token is the `ZM_AUTH_TOKEN` header, `@HeaderParam`)
   ldap/LdapConnectionPoolProducer.java — LDAP pool (timeouts, StartTLS)
 ```
@@ -59,12 +60,13 @@ mvn -pl app quarkus:dev
 - Records for immutable value types (`UserInfo`, `UserMyself`)
 - Conventional commits (`feat:`, `fix:`, `chore:`)
 - Unit tests: plain JUnit5 + Mockito (no CDI container)
-- Integration tests: `@QuarkusIntegrationTest` + `MailboxStackTestResource` (Testcontainers); mailbox runs only to issue tokens and provision LDAP, `RightsIT` compares rights with `zmprov -l checkRight`
+- Integration tests: `@QuarkusIntegrationTest` + `MailboxStackTestResource` (Testcontainers); mailbox runs only to issue tokens and provision LDAP
 
 ## Things to Know
 - Test and coverage standard (Surefire/Failsafe, JaCoCo, Sonar paths) comes from `carbonio-quarkus-extensions-parent`; do not add skip flags, `<argLine>` or JaCoCo executions. Extra JVM flags for tests and for the app started by `@QuarkusIntegrationTest` go in the `testJvmArgs` property of the root pom
-- Caffeine TTL is read from Consul at insertion time (not at startup), cached for 60s
-- Cache removal listeners run on the calling thread and keep an index entry when the cache already holds a newer value for that key (re-put after expiry); `UserInfoCache.getByEmail` also checks the email of the cached value
+- Caffeine TTL is read from Consul at insertion time (not at startup), memoized for 60s in `CacheSettings`; `cache.max-entries` is fixed when the caches are built, so changing it needs a restart
+- `config/migration/V2__MigrateCacheTtlKeys` moves `cache/userinfo-ttl` to `cache/ttl` in Consul KV at setup and drops `cache/usermyself-ttl`
+- Cache removal listeners run on the calling thread and keep an index entry when the cache already holds a newer value for that key (re-put after expiry); `UserInfoCache.getByEmail` also checks that the cached value holds the address; the address index lowercases every key and the lookup is made after `UserDirectory.normalizeEmail` (default domain, IDN, lowercase)
 - `UserMapper` keys features and capabilities with the catalog's `String` instances (`SETTING_ATTRIBUTES`) so cached /myself entries share them
 - `UserMyselfCache` enforces one-token-per-user via a reverse index
 - Integration tests need a real Carbonio mailbox stack (Docker images from internal registry)
