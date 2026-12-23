@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,9 +22,48 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class AddressIndexedCacheTest {
+
+  private final List<Thread> started = new CopyOnWriteArrayList<>();
+  private final ExecutorService threads =
+      Executors.newCachedThreadPool(
+          task -> {
+            Thread thread = new Thread(task);
+            thread.setDaemon(true);
+            started.add(thread);
+            return thread;
+          });
+
+  @AfterEach
+  void stopThreads() {
+    threads.shutdownNow();
+  }
+
+  private <T> CompletableFuture<T> onThread(Supplier<T> task) {
+    return CompletableFuture.supplyAsync(task, threads);
+  }
+
+  private CompletableFuture<Void> onThread(Runnable task) {
+    return CompletableFuture.runAsync(task, threads);
+  }
+
+  private void awaitBlocked(int count) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (started.stream()
+            .map(Thread::getState)
+            .filter(s -> s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING)
+            .count()
+        < count) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("the threads did not block in time");
+      }
+      Thread.sleep(10);
+    }
+  }
 
   private record Account(String name, List<String> addresses) {}
 
@@ -122,7 +162,7 @@ class AddressIndexedCacheTest {
     CountDownLatch slowStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     try {
-      CompletableFuture.runAsync(
+      onThread(
           () ->
               cache.get(
                   "Aa",
@@ -134,8 +174,7 @@ class AddressIndexedCacheTest {
       assertThat(slowStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
       CompletableFuture<Account> other =
-          CompletableFuture.supplyAsync(
-              () -> cache.get("BB", k -> new Account("fast", List.of("fast@x.com"))));
+          onThread(() -> cache.get("BB", k -> new Account("fast", List.of("fast@x.com"))));
 
       assertThat(other.get(2, TimeUnit.SECONDS).name()).isEqualTo("fast");
     } finally {
@@ -151,7 +190,7 @@ class AddressIndexedCacheTest {
     List<CompletableFuture<Account>> results = new ArrayList<>();
     for (int i = 0; i < 16; i++) {
       results.add(
-          CompletableFuture.supplyAsync(
+          onThread(
               () ->
                   cache.get(
                       "id-1",
@@ -161,7 +200,7 @@ class AddressIndexedCacheTest {
                         return new Account("a", List.of("a@x.com", "b@x.com"));
                       })));
     }
-    Thread.sleep(300);
+    awaitBlocked(16);
     release.countDown();
 
     Account first = results.get(0).get(5, TimeUnit.SECONDS);
@@ -180,7 +219,7 @@ class AddressIndexedCacheTest {
     List<CompletableFuture<Account>> results = new ArrayList<>();
     for (int i = 0; i < 8; i++) {
       results.add(
-          CompletableFuture.supplyAsync(
+          onThread(
               () ->
                   cache.get(
                       "id-1",
@@ -190,7 +229,7 @@ class AddressIndexedCacheTest {
                         throw new DirectoryException("boom", null);
                       })));
     }
-    Thread.sleep(300);
+    awaitBlocked(8);
     release.countDown();
 
     for (CompletableFuture<Account> result : results) {
@@ -217,7 +256,7 @@ class AddressIndexedCacheTest {
     CountDownLatch release = new CountDownLatch(1);
     AtomicInteger waiterLoads = new AtomicInteger();
     try {
-      CompletableFuture.runAsync(
+      onThread(
           () ->
               cache.get(
                   "id-1",
@@ -265,7 +304,7 @@ class AddressIndexedCacheTest {
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     CompletableFuture<Account> load =
-        CompletableFuture.supplyAsync(
+        onThread(
             () ->
                 cache.get(
                     "id-1",

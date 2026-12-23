@@ -13,13 +13,55 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class TtlCacheTest {
+
+  private final List<Thread> started = new CopyOnWriteArrayList<>();
+  private final ExecutorService threads =
+      Executors.newCachedThreadPool(
+          task -> {
+            Thread thread = new Thread(task);
+            thread.setDaemon(true);
+            started.add(thread);
+            return thread;
+          });
+
+  @AfterEach
+  void stopThreads() {
+    threads.shutdownNow();
+  }
+
+  private <T> CompletableFuture<T> onThread(Supplier<T> task) {
+    return CompletableFuture.supplyAsync(task, threads);
+  }
+
+  private CompletableFuture<Void> onThread(Runnable task) {
+    return CompletableFuture.runAsync(task, threads);
+  }
+
+  private void awaitBlocked(int count) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (started.stream()
+            .map(Thread::getState)
+            .filter(s -> s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING)
+            .count()
+        < count) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("the threads did not block in time");
+      }
+      Thread.sleep(10);
+    }
+  }
 
   private final AtomicLong now = new AtomicLong();
 
@@ -34,7 +76,7 @@ class TtlCacheTest {
     CountDownLatch slowStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     try {
-      CompletableFuture.runAsync(
+      onThread(
           () ->
               cache.get(
                   "Aa",
@@ -45,8 +87,7 @@ class TtlCacheTest {
                   }));
       assertThat(slowStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
-      CompletableFuture<String> other =
-          CompletableFuture.supplyAsync(() -> cache.get("BB", k -> "fast"));
+      CompletableFuture<String> other = onThread(() -> cache.get("BB", k -> "fast"));
 
       assertThat(other.get(2, TimeUnit.SECONDS)).isEqualTo("fast");
     } finally {
@@ -63,7 +104,7 @@ class TtlCacheTest {
     List<CompletableFuture<String>> results = new ArrayList<>();
     for (int i = 0; i < threads; i++) {
       results.add(
-          CompletableFuture.supplyAsync(
+          onThread(
               () ->
                   cache.get(
                       "k",
@@ -73,7 +114,7 @@ class TtlCacheTest {
                         return "v";
                       })));
     }
-    Thread.sleep(300);
+    awaitBlocked(threads);
     release.countDown();
 
     for (CompletableFuture<String> result : results) {
@@ -90,7 +131,7 @@ class TtlCacheTest {
     List<CompletableFuture<String>> results = new ArrayList<>();
     for (int i = 0; i < 8; i++) {
       results.add(
-          CompletableFuture.supplyAsync(
+          onThread(
               () ->
                   cache.get(
                       "k",
@@ -100,7 +141,7 @@ class TtlCacheTest {
                         throw new DirectoryException("boom", null);
                       })));
     }
-    Thread.sleep(300);
+    awaitBlocked(8);
     release.countDown();
 
     for (CompletableFuture<String> result : results) {
@@ -121,7 +162,7 @@ class TtlCacheTest {
     CountDownLatch release = new CountDownLatch(1);
     AtomicInteger waiterLoads = new AtomicInteger();
     try {
-      CompletableFuture.runAsync(
+      onThread(
           () ->
               cache.get(
                   "k",
@@ -230,7 +271,7 @@ class TtlCacheTest {
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     CompletableFuture<String> load =
-        CompletableFuture.supplyAsync(
+        onThread(
             () ->
                 cache.get(
                     "k",
