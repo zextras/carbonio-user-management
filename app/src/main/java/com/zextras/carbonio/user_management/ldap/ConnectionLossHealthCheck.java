@@ -27,8 +27,7 @@ public class ConnectionLossHealthCheck extends LDAPConnectionPoolHealthCheck {
   }
 
   @Override
-  public void ensureConnectionValidForContinuedUse(LDAPConnection connection)
-      throws LDAPException {
+  public void ensureConnectionValidForContinuedUse(LDAPConnection connection) throws LDAPException {
     rootDseCheck.ensureConnectionValidForContinuedUse(connection);
   }
 
