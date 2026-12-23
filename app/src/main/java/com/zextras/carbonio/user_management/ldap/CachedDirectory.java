@@ -46,13 +46,14 @@ public class CachedDirectory {
     this.directory = directory;
     this.waitBudgetMillis = ldapSettings.waitBudget().toMillis();
     this.ticker = ticker;
-    this.cosesById = new TtlCache<>(settings, ticker);
-    this.cosesByName = new TtlCache<>(settings, ticker);
-    this.domainsByName = new TtlCache<>(settings, ticker);
-    this.domainsById = new TtlCache<>(settings, ticker);
-    this.servers = new TtlCache<>(settings, ticker);
+    this.cosesById = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
+    this.cosesByName = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
+    this.domainsByName = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
+    this.domainsById = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
+    this.servers = new TtlCache<>(settings, ticker, ldapSettings.waitBudget());
     this.config = new TtlCache<>(settings, ticker);
-    this.accounts = new AddressIndexedCache<>(settings, ticker, CachedDirectory::addressesOf);
+    this.accounts = new AddressIndexedCache<>(
+            settings, ticker, CachedDirectory::addressesOf, ldapSettings.waitBudget());
     this.settings = settings;
   }
 

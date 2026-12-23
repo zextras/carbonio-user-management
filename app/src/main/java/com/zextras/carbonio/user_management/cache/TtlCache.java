@@ -8,6 +8,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
 import com.github.benmanes.caffeine.cache.Ticker;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import java.time.Duration;
 import java.util.function.Function;
 
@@ -15,9 +16,15 @@ public final class TtlCache<K, V> {
 
   private final CacheSettings settings;
   private final Cache<K, V> cache;
+  private final SingleFlight<K, V> flight;
 
   public TtlCache(CacheSettings settings, Ticker ticker) {
+    this(settings, ticker, LdapSettings.defaults().waitBudget());
+  }
+
+  public TtlCache(CacheSettings settings, Ticker ticker, Duration waitBudget) {
     this.settings = settings;
+    this.flight = new SingleFlight<>(waitBudget);
     this.cache =
         Caffeine.newBuilder()
             .ticker(ticker)
@@ -31,7 +38,21 @@ public final class TtlCache<K, V> {
     if (!settings.enabled()) {
       return loader.apply(key);
     }
-    return cache.get(key, loader);
+    V present = cache.getIfPresent(key);
+    if (present != null) {
+      return present;
+    }
+    return flight.run(
+        key,
+        () -> cache.getIfPresent(key),
+        loader,
+        loaded -> {
+          if (!settings.enabled()) {
+            return loaded;
+          }
+          V existing = cache.asMap().putIfAbsent(key, loaded);
+          return existing != null ? existing : loaded;
+        });
   }
 
   public V getIfPresent(K key) {
@@ -39,11 +60,13 @@ public final class TtlCache<K, V> {
   }
 
   public void invalidate(K key) {
+    flight.forget(key);
     cache.invalidate(key);
   }
 
   public void put(K key, V value) {
     if (settings.enabled()) {
+      flight.forget(key);
       cache.put(key, value);
     }
   }

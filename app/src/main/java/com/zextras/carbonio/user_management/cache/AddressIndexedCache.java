@@ -9,6 +9,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
 import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.Ticker;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -36,10 +37,20 @@ public final class AddressIndexedCache<V> {
   private final ConcurrentHashMap<String, Cached<V>> index = new ConcurrentHashMap<>();
   private final Function<V, Collection<String>> addressesOf;
   private final CacheSettings settings;
+  private final SingleFlight<String, Cached<V>> flight;
 
   public AddressIndexedCache(
       CacheSettings settings, Ticker ticker, Function<V, Collection<String>> addressesOf) {
+    this(settings, ticker, addressesOf, LdapSettings.defaults().waitBudget());
+  }
+
+  public AddressIndexedCache(
+      CacheSettings settings,
+      Ticker ticker,
+      Function<V, Collection<String>> addressesOf,
+      Duration waitBudget) {
     this.settings = settings;
+    this.flight = new SingleFlight<>(waitBudget);
     this.addressesOf = addressesOf;
     this.cache =
         Caffeine.newBuilder()
@@ -76,17 +87,37 @@ public final class AddressIndexedCache<V> {
     if (!settings.enabled()) {
       return loader.apply(id);
     }
-    Cached<V> cached = cache.get(id, k -> indexed(k, loader.apply(k)));
-    return cached == null ? null : cached.value;
+    Cached<V> present = cache.getIfPresent(id);
+    if (present == null) {
+      present =
+          flight.run(
+              id,
+              () -> cache.getIfPresent(id),
+              k -> {
+                V loaded = loader.apply(k);
+                return loaded == null ? null : describe(k, loaded);
+              },
+              loaded -> {
+                if (!settings.enabled()) {
+                  return loaded;
+                }
+                return cache
+                    .asMap()
+                    .compute(id, (k, previous) -> previous != null ? previous : register(loaded));
+              });
+    }
+    return present == null ? null : present.value;
   }
 
   public void put(String id, V value) {
     if (settings.enabled()) {
-      cache.asMap().compute(id, (k, previous) -> indexed(k, value));
+      flight.forget(id);
+      cache.asMap().compute(id, (k, previous) -> value == null ? null : register(describe(k, value)));
     }
   }
 
   public void invalidate(String id) {
+    flight.forget(id);
     cache.invalidate(id);
   }
 
@@ -94,13 +125,13 @@ public final class AddressIndexedCache<V> {
     return index.size();
   }
 
-  private Cached<V> indexed(String id, V value) {
-    if (value == null) {
-      return null;
-    }
+  private Cached<V> describe(String id, V value) {
     Set<String> lowered = new LinkedHashSet<>();
     addressesOf.apply(value).forEach(address -> lowered.add(lower(address)));
-    Cached<V> cached = new Cached<>(id, value, lowered.toArray(String[]::new));
+    return new Cached<>(id, value, lowered.toArray(String[]::new));
+  }
+
+  private Cached<V> register(Cached<V> cached) {
     for (String address : cached.addresses) {
       index.put(address, cached);
     }
