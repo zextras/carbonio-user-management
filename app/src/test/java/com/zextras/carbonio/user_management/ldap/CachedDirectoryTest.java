@@ -77,7 +77,8 @@ class CachedDirectoryTest {
     return new CachedDirectory(
         new LdapDirectory(counting.ldap(), BASE),
         TestCacheSettings.of(ttlSeconds, maxEntries, now::get),
-        now::get, LdapSettings.defaults());
+        now::get,
+        LdapSettings.defaults());
   }
 
   @Test
@@ -274,7 +275,8 @@ class CachedDirectoryTest {
   }
 
   private CachedDirectory cacheOver(LdapDirectory ldap) {
-    return new CachedDirectory(ldap, TestCacheSettings.of(TTL_SECONDS, 100, now::get), now::get, LdapSettings.defaults());
+    return new CachedDirectory(
+        ldap, TestCacheSettings.of(TTL_SECONDS, 100, now::get), now::get, LdapSettings.defaults());
   }
 
   private static void awaitQuietly(CountDownLatch latch) throws InterruptedException {

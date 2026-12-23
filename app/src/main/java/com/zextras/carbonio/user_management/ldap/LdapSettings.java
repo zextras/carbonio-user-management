@@ -31,7 +31,8 @@ public class LdapSettings {
   @Inject
   public LdapSettings(ApplicationConfigService configService) {
     this(
-        (int) positive(configService, ApplicationConfig.LDAP_POOL_SIZE, DEFAULT_LDAP_POOL_SIZE, true),
+        (int)
+            positive(configService, ApplicationConfig.LDAP_POOL_SIZE, DEFAULT_LDAP_POOL_SIZE, true),
         positive(
             configService,
             ApplicationConfig.LDAP_POOL_MAX_WAIT,

@@ -50,7 +50,8 @@ class UserServiceTest {
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
     when(userMyselfCache.isCacheEnabled()).thenReturn(true);
     when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
-    userService = new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
+    userService =
+        new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
   }
 
   private static UserEntry entry(UserInfo info) {

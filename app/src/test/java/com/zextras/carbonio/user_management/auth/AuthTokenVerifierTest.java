@@ -85,7 +85,8 @@ class AuthTokenVerifierTest {
     LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
     Ticker ticker = () -> nanos.get();
     CachedDirectory cached =
-        new CachedDirectory(directory, TestCacheSettings.of(ttlSeconds, ticker), ticker, LdapSettings.defaults());
+        new CachedDirectory(
+            directory, TestCacheSettings.of(ttlSeconds, ticker), ticker, LdapSettings.defaults());
     cachedDirectory = cached;
     verifier =
         new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));

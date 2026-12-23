@@ -52,7 +52,8 @@ class UserServiceCoalesceTest {
     userMyselfCache = mock(UserMyselfCache.class);
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
     when(userMyselfCache.isCacheEnabled()).thenReturn(true);
-    userService = new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
+    userService =
+        new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
   }
 
   private UserInfo userInfo(String userId, String email) {
@@ -266,8 +267,7 @@ class UserServiceCoalesceTest {
               return Optional.empty();
             });
 
-    CompletableFuture<?> first =
-        CompletableFuture.supplyAsync(() -> resource.getMyself("token-1"));
+    CompletableFuture<?> first = CompletableFuture.supplyAsync(() -> resource.getMyself("token-1"));
     assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
     CompletableFuture<?> second =
         CompletableFuture.supplyAsync(() -> resource.getMyself("token-1"));

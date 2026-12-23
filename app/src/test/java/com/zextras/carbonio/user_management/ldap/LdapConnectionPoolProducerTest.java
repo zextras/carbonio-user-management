@@ -31,7 +31,8 @@ class LdapConnectionPoolProducerTest {
         .thenReturn(Optional.of("uid=carbonio-user-management,cn=appaccts,cn=zimbra"));
     when(application.get(ApplicationConfig.LDAP_PASSWORD)).thenReturn(Optional.of("secret"));
 
-    LdapConnectionPoolProducer producer = new LdapConnectionPoolProducer(networking, application, LdapSettings.defaults());
+    LdapConnectionPoolProducer producer =
+        new LdapConnectionPoolProducer(networking, application, LdapSettings.defaults());
     LDAPConnectionPool pool = producer.ldapConnectionPool();
     try {
       LdapDirectory directory = new LdapDirectory(pool, "dc=root");

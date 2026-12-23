@@ -101,7 +101,8 @@ class MyselfExpiryTest {
         new CachedDirectory(
             new LdapDirectory(counting.ldap(), BASE),
             TestCacheSettings.of(TTL_SECONDS, ticker),
-            ticker, LdapSettings.defaults());
+            ticker,
+            LdapSettings.defaults());
     directory =
         new LdapUserDirectory(
             cached, new AccountResolver(cached), new AuthTokenVerifier(cached, clock), clock);
@@ -110,7 +111,8 @@ class MyselfExpiryTest {
         new UserService(
             directory,
             new UserInfoCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker),
-            myselfCache, LdapSettings.defaults());
+            myselfCache,
+            LdapSettings.defaults());
   }
 
   @AfterEach

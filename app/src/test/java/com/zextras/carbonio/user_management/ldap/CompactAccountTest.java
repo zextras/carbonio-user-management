@@ -159,7 +159,9 @@ class CompactAccountTest {
 
     ldap = new LdapDirectory(server.getConnectionPool(2), BASE);
     Ticker ticker = Ticker.systemTicker();
-    cached = new CachedDirectory(ldap, TestCacheSettings.of(900, ticker), ticker, LdapSettings.defaults());
+    cached =
+        new CachedDirectory(
+            ldap, TestCacheSettings.of(900, ticker), ticker, LdapSettings.defaults());
     resolver = new AccountResolver(cached);
   }
 
