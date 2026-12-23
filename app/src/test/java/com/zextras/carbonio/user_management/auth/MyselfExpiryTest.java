@@ -102,7 +102,9 @@ class MyselfExpiryTest {
     myselfCache = new UserMyselfCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker, clock);
     service =
         new UserService(
-            directory, new UserInfoCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker), myselfCache);
+            directory,
+            new UserInfoCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker),
+            myselfCache);
   }
 
   @AfterEach

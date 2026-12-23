@@ -415,8 +415,7 @@ class CachedDirectoryTest {
     throw (T) throwable;
   }
 
-  private void assertAFailedFirstReadDoesNotJamTheSingleFlight(Throwable failure)
-      throws Exception {
+  private void assertAFailedFirstReadDoesNotJamTheSingleFlight(Throwable failure) throws Exception {
     FailingFirstConfigRead failing = new FailingFirstConfigRead(() -> failure);
     CachedDirectory directory = cacheOver(failing);
     ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -431,7 +430,8 @@ class CachedDirectoryTest {
 
       assertThatThrownBy(() -> leader.get(5, TimeUnit.SECONDS)).hasCause(failure);
       assertThatThrownBy(() -> waiter.get(5, TimeUnit.SECONDS))
-          .hasCauseInstanceOf(failure instanceof RuntimeException ? failure.getClass() : DirectoryException.class);
+          .hasCauseInstanceOf(
+              failure instanceof RuntimeException ? failure.getClass() : DirectoryException.class);
 
       assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
       assertThat(failing.reads.get()).isEqualTo(2);

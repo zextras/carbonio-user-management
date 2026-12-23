@@ -66,10 +66,15 @@ class ConnectionLossHealthCheckTest {
     InMemoryDirectoryServer server = new InMemoryDirectoryServer(config);
     server.startListening();
     try (LDAPConnection connection = server.getConnection()) {
-      assertThatCode(() -> new ConnectionLossHealthCheck(5_000).ensureConnectionValidForContinuedUse(connection))
+      assertThatCode(
+              () ->
+                  new ConnectionLossHealthCheck(5_000)
+                      .ensureConnectionValidForContinuedUse(connection))
           .doesNotThrowAnyException();
       assertThatThrownBy(
-              () -> new ConnectionLossHealthCheck(200).ensureConnectionValidForContinuedUse(connection))
+              () ->
+                  new ConnectionLossHealthCheck(200)
+                      .ensureConnectionValidForContinuedUse(connection))
           .isInstanceOfSatisfying(
               LDAPException.class,
               e -> assertThat(e.getResultCode()).isEqualTo(ResultCode.SERVER_DOWN));

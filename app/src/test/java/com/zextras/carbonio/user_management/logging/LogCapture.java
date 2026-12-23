@@ -26,7 +26,10 @@ public final class LogCapture extends ExtHandler implements AutoCloseable {
   @Override
   protected void doPublish(ExtLogRecord record) {
     StringBuilder line = new StringBuilder(record.getLevel().getName());
-    line.append(' ').append(record.getLoggerName()).append(' ').append(record.getFormattedMessage());
+    line.append(' ')
+        .append(record.getLoggerName())
+        .append(' ')
+        .append(record.getFormattedMessage());
     for (Throwable t = record.getThrown(); t != null; t = t.getCause()) {
       line.append(" | ").append(t);
     }

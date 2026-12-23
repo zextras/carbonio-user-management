@@ -266,10 +266,7 @@ class CompactAccountTest {
   void anAliasDomainAddressAnswersTheInfoOfItsTargetAccount() {
     LdapUserDirectory directory =
         new LdapUserDirectory(
-            cached,
-            resolver,
-            new AuthTokenVerifier(cached, Clock.systemUTC()),
-            Clock.systemUTC());
+            cached, resolver, new AuthTokenVerifier(cached, Clock.systemUTC()), Clock.systemUTC());
 
     UserEntry viaAlias = directory.byEmail("full@alias.example").orElseThrow();
 
@@ -290,7 +287,9 @@ class CompactAccountTest {
     assertThat(Map.of(full.settingNames()[0], full.settingValues()[0])).hasSize(1);
     assertThat(List.of(full.settingNames()))
         .containsExactlyInAnyOrder(
-            "carbonioFeatureTasksEnabled", "carbonioFeatureChatsEnabled", "carbonioWscMaxGroupMembers");
+            "carbonioFeatureTasksEnabled",
+            "carbonioFeatureChatsEnabled",
+            "carbonioWscMaxGroupMembers");
     for (String name : full.settingNames()) {
       assertThat(name)
           .isSameAs(
@@ -303,13 +302,19 @@ class CompactAccountTest {
 
   @Test
   void theReferencesSharedByManyUsersAreOneInstance() throws Exception {
-    account("twin-one", "a0000000-0000-0000-0000-0000000000a1",
+    account(
+        "twin-one",
+        "a0000000-0000-0000-0000-0000000000a1",
         "zimbraMailDeliveryAddress: twin-one@example.com",
-        "zimbraMailHost: mbox1.example.com", "zimbraCOSId: " + EXPLICIT_COS_ID,
+        "zimbraMailHost: mbox1.example.com",
+        "zimbraCOSId: " + EXPLICIT_COS_ID,
         "zimbraPrefLocale: en-us");
-    account("twin-two", "a0000000-0000-0000-0000-0000000000a2",
+    account(
+        "twin-two",
+        "a0000000-0000-0000-0000-0000000000a2",
         "zimbraMailDeliveryAddress: twin-two@example.com",
-        "zimbraMailHost: mbox1.example.com", "zimbraCOSId: " + EXPLICIT_COS_ID,
+        "zimbraMailHost: mbox1.example.com",
+        "zimbraCOSId: " + EXPLICIT_COS_ID,
         "zimbraPrefLocale: en-us");
 
     CompactAccount one = CompactAccount.from(entry("a0000000-0000-0000-0000-0000000000a1"));

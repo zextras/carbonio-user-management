@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.record.UserInfo;
+import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +31,14 @@ class UserInfoCacheTest {
     cache = new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, ticker), ticker);
   }
 
+  private static void putDefault(UserInfoCache target, UserInfo user) {
+    putDefault(target, user, List.of());
+  }
+
+  private static void putDefault(UserInfoCache target, UserInfo user, Collection<String> aliases) {
+    target.put(user, aliases, Duration.ofSeconds(DEFAULT_TTL_SECONDS));
+  }
+
   private UserInfo sampleUser(String id, String email) {
     return new UserInfo(
         id, email, "Full Name", "example.com", "ACTIVE", "INTERNAL", "cos-1", "dom-1", false);
@@ -37,7 +47,7 @@ class UserInfoCacheTest {
   @Test
   void putAndGetByUserId() {
     UserInfo user = sampleUser("user-1", "user@example.com");
-    cache.put(user);
+    putDefault(cache, user);
 
     assertThat(cache.getByUserId("user-1")).contains(user);
   }
@@ -50,7 +60,7 @@ class UserInfoCacheTest {
   @Test
   void putAndGetByEmail() {
     UserInfo user = sampleUser("user-1", "user@example.com");
-    cache.put(user);
+    putDefault(cache, user);
 
     assertThat(cache.getByEmail("user@example.com")).contains(user);
   }
@@ -63,7 +73,7 @@ class UserInfoCacheTest {
   @Test
   void entryAvailableBeforeExpiryAndGoneAfter() {
     UserInfo user = sampleUser("user-1", "user@example.com");
-    cache.put(user);
+    putDefault(cache, user);
 
     // TTL - 100s → still in cache (both access paths)
     currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS - 100));
@@ -79,7 +89,7 @@ class UserInfoCacheTest {
   @Test
   void removalListenerCleansEmailIndex() {
     UserInfo user = sampleUser("user-1", "user@example.com");
-    cache.put(user);
+    putDefault(cache, user);
 
     cache.invalidate("user-1");
     cache.getByUserId("user-1");
@@ -90,11 +100,11 @@ class UserInfoCacheTest {
   @Test
   void emailIndexSurvivesAReputAfterExpiry() {
     UserInfo user = sampleUser("user-1", "user@example.com");
-    cache.put(user);
+    putDefault(cache, user);
     currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
     assertThat(cache.getByUserId("user-1")).isEmpty();
 
-    cache.put(user);
+    putDefault(cache, user);
     ForkJoinPool.commonPool().awaitQuiescence(5, TimeUnit.SECONDS);
 
     assertThat(cache.getByEmail("user@example.com")).contains(user);
@@ -106,7 +116,7 @@ class UserInfoCacheTest {
         new UserInfoCache(
             TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, currentTime::get), currentTime::get);
     for (int i = 0; i < 10; i++) {
-      small.put(sampleUser("user-" + i, "user" + i + "@example.com"));
+      putDefault(small, sampleUser("user-" + i, "user" + i + "@example.com"));
     }
 
     long held = 0;
@@ -120,8 +130,8 @@ class UserInfoCacheTest {
 
   @Test
   void renamedUserIsNotFoundByTheOldEmail() {
-    cache.put(sampleUser("user-1", "old@example.com"));
-    cache.put(sampleUser("user-1", "new@example.com"));
+    putDefault(cache, sampleUser("user-1", "old@example.com"));
+    putDefault(cache, sampleUser("user-1", "new@example.com"));
 
     assertThat(cache.getByEmail("old@example.com")).isEmpty();
     assertThat(cache.getByEmail("new@example.com")).isPresent();
@@ -130,7 +140,7 @@ class UserInfoCacheTest {
   @Test
   void updateResetsTtl() {
     UserInfo user1 = sampleUser("user-1", "user@example.com");
-    cache.put(user1);
+    putDefault(cache, user1);
 
     currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS - 100));
 
@@ -145,7 +155,7 @@ class UserInfoCacheTest {
             "cos-1",
             "dom-1",
             false);
-    cache.put(user1Updated);
+    putDefault(cache, user1Updated);
 
     // TTL + 1s from original put, but only 101s from re-put → still alive
     currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
@@ -184,7 +194,8 @@ class UserInfoCacheTest {
         new UserInfoCache(
             TestCacheSettings.of(customTtlSeconds, currentTime::get), currentTime::get);
 
-    customCache.put(sampleUser("user-1", "u@x.com"));
+    customCache.put(
+        sampleUser("user-1", "u@x.com"), List.of(), Duration.ofSeconds(customTtlSeconds));
 
     currentTime.set(TimeUnit.SECONDS.toNanos(customTtlSeconds - 1));
     assertThat(customCache.getByUserId("user-1")).isPresent();
@@ -196,7 +207,7 @@ class UserInfoCacheTest {
   @Test
   void findsTheUserByEveryAliasAndOldAddressInAnyCase() {
     UserInfo user = sampleUser("user-1", "User@Example.com");
-    cache.put(user, List.of("Alias@example.com", "OLD@example.com"));
+    putDefault(cache, user, List.of("Alias@example.com", "OLD@example.com"));
 
     assertThat(cache.getByEmail("user@example.com")).contains(user);
     assertThat(cache.getByEmail("USER@EXAMPLE.COM")).contains(user);
@@ -208,7 +219,7 @@ class UserInfoCacheTest {
 
   @Test
   void invalidateDropsAllTheAddressesOfTheEntry() {
-    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    putDefault(cache, sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
 
     cache.invalidate("user-1");
 
@@ -218,7 +229,7 @@ class UserInfoCacheTest {
 
   @Test
   void expiryDropsAllTheAddressesOfTheEntry() {
-    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    putDefault(cache, sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
 
     currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
 
@@ -232,7 +243,8 @@ class UserInfoCacheTest {
         new UserInfoCache(
             TestCacheSettings.of(DEFAULT_TTL_SECONDS, 1, currentTime::get), currentTime::get);
     for (int i = 0; i < 10; i++) {
-      small.put(
+      putDefault(
+          small,
           sampleUser("user-" + i, "user" + i + "@example.com"),
           List.of("alias" + i + "@example.com"));
     }
@@ -246,8 +258,8 @@ class UserInfoCacheTest {
 
   @Test
   void aliasMovedToAnotherUserSurvivesTheEvictionOfTheFirst() {
-    cache.put(sampleUser("user-1", "one@example.com"), List.of("shared@example.com"));
-    cache.put(sampleUser("user-2", "two@example.com"), List.of("shared@example.com"));
+    putDefault(cache, sampleUser("user-1", "one@example.com"), List.of("shared@example.com"));
+    putDefault(cache, sampleUser("user-2", "two@example.com"), List.of("shared@example.com"));
 
     cache.invalidate("user-1");
 
@@ -259,8 +271,8 @@ class UserInfoCacheTest {
 
   @Test
   void aliasRemovedByAReputIsNoLongerFound() {
-    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
-    cache.put(sampleUser("user-1", "user@example.com"), List.of());
+    putDefault(cache, sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    putDefault(cache, sampleUser("user-1", "user@example.com"), List.of());
 
     assertThat(cache.getByEmail("alias@example.com")).isEmpty();
     assertThat(cache.getByEmail("user@example.com")).isPresent();
@@ -268,8 +280,8 @@ class UserInfoCacheTest {
 
   @Test
   void aliasStillHeldIsKeptByAReput() {
-    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
-    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    putDefault(cache, sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    putDefault(cache, sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
 
     assertThat(cache.getByEmail("alias@example.com")).isPresent();
   }

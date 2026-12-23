@@ -161,7 +161,8 @@ class LdapAccessCheckTest {
     try {
       assertThatCode(
               () ->
-                  new LdapAccessCheck(pool(server, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
+                  new LdapAccessCheck(
+                          pool(server, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
                       .verify())
           .doesNotThrowAnyException();
     } finally {
@@ -176,7 +177,8 @@ class LdapAccessCheckTest {
     try {
       assertThatThrownBy(
               () ->
-                  new LdapAccessCheck(pool(server, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
+                  new LdapAccessCheck(
+                          pool(server, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
                       .verify())
           .isInstanceOf(IllegalStateException.class)
           .hasMessage(
@@ -196,7 +198,9 @@ class LdapAccessCheckTest {
       assertThatThrownBy(
               () ->
                   new LdapAccessCheck(
-                          pool(server, PASSWORD), pool(master, "stale-password"), USER_MANAGEMENT_DN)
+                          pool(server, PASSWORD),
+                          pool(master, "stale-password"),
+                          USER_MANAGEMENT_DN)
                       .verify())
           .isInstanceOf(IllegalStateException.class)
           .hasMessage(
@@ -237,7 +241,8 @@ class LdapAccessCheckTest {
 
     new LdapAccessCheck(counting.ldap(), counting.ldap(), USER_MANAGEMENT_DN).verify();
 
-    assertThat(counting.reads()).containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
+    assertThat(counting.reads())
+        .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
   }
 
   @Test
@@ -250,7 +255,8 @@ class LdapAccessCheckTest {
 
       new LdapAccessCheck(main.ldap(), separate.ldap(), USER_MANAGEMENT_DN).verify();
 
-      assertThat(main.reads()).containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
+      assertThat(main.reads())
+          .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
       assertThat(separate.reads())
           .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
     } finally {

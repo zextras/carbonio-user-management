@@ -86,14 +86,6 @@ public class UserInfoCache {
         .map(Cached::info);
   }
 
-  public void put(UserInfo userInfo) {
-    put(userInfo, Set.of());
-  }
-
-  public void put(UserInfo userInfo, Collection<String> aliases) {
-    put(userInfo, aliases, Duration.ofSeconds(settings.ttlSeconds()));
-  }
-
   public void put(UserInfo userInfo, Collection<String> aliases, Duration ttl) {
     if (ttl.isZero() || ttl.isNegative()) {
       return;

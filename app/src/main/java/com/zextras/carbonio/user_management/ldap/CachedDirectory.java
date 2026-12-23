@@ -203,7 +203,8 @@ public class CachedDirectory {
   public record SessionAccount(
       CompactAccount account, Integer highestValidityReloadedFor, long expiresAtNanos) {}
 
-  private SessionAccount newSessionAccount(CompactAccount account, Integer reloadedForValidityValue) {
+  private SessionAccount newSessionAccount(
+      CompactAccount account, Integer reloadedForValidityValue) {
     return new SessionAccount(
         account,
         reloadedForValidityValue,

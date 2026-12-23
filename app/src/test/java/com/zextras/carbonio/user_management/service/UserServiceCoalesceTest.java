@@ -17,8 +17,8 @@ import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.logging.LogCapture;
-import com.zextras.carbonio.user_management.rest.UserResource;
 import com.zextras.carbonio.user_management.record.UserInfo;
+import com.zextras.carbonio.user_management.rest.UserResource;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Duration;
 import java.util.List;
@@ -250,8 +250,8 @@ class UserServiceCoalesceTest {
     verify(userMyselfCache, times(2)).getByToken("token-1");
   }
 
-  private void holdLeader(
-      Runnable leaderCall, CountDownLatch leaderStarted, CountDownLatch release) throws Exception {
+  private void holdLeader(Runnable leaderCall, CountDownLatch leaderStarted, CountDownLatch release)
+      throws Exception {
     CompletableFuture<?> leader = CompletableFuture.runAsync(leaderCall);
     assertThat(leaderStarted.await(10, TimeUnit.SECONDS)).isTrue();
     this.pendingLeader = leader;
@@ -278,8 +278,7 @@ class UserServiceCoalesceTest {
               release.await(10, TimeUnit.SECONDS);
               return Optional.empty();
             });
-    holdLeader(
-        () -> service.getUserMyself(token, false), leaderStarted, release);
+    holdLeader(() -> service.getUserMyself(token, false), leaderStarted, release);
 
     try (LogCapture logs = new LogCapture()) {
       assertThatThrownBy(() -> service.getUserMyself(token, false))
