@@ -1,13 +1,22 @@
 package com.zextras.carbonio.user_management.ldap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
+import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -156,7 +165,9 @@ class CachedDirectoryTest {
         "cn=config,cn=zimbra", new Modification(ModificationType.REPLACE, "zimbraLocale", "es"));
 
     assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
-    assertThat(directory.reloadConfig().getAttributeValue("zimbraLocale")).isEqualTo("es");
+    now.addAndGet(1);
+    assertThat(directory.reloadConfig(directory.now()).getAttributeValue("zimbraLocale"))
+        .isEqualTo("es");
     assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("es");
 
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(2);
@@ -224,5 +235,153 @@ class CachedDirectoryTest {
     assertThat(directory.fixupAddress("other")).isEqualTo("other@example.com");
 
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
+  }
+
+  private final class SlowConfig extends LdapDirectory {
+    final AtomicInteger reads = new AtomicInteger();
+    final AtomicInteger running = new AtomicInteger();
+    final AtomicInteger maxRunning = new AtomicInteger();
+    volatile CountDownLatch release = new CountDownLatch(0);
+
+    SlowConfig() {
+      super(counting.ldap(), BASE);
+    }
+
+    @Override
+    public Entry config() {
+      reads.incrementAndGet();
+      maxRunning.accumulateAndGet(running.incrementAndGet(), Math::max);
+      try {
+        release.await(10, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } finally {
+        running.decrementAndGet();
+      }
+      return super.config();
+    }
+  }
+
+  private CachedDirectory cacheOver(LdapDirectory ldap) {
+    return new CachedDirectory(ldap, TestCacheSettings.of(TTL_SECONDS, 100, now::get), now::get);
+  }
+
+  private static void awaitQuietly(CountDownLatch latch) throws InterruptedException {
+    assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+  }
+
+  @Test
+  void concurrentConfigReloadsShareOneRead() throws Exception {
+    SlowConfig slow = new SlowConfig();
+    CachedDirectory directory = cacheOver(slow);
+    directory.config();
+    slow.reads.set(0);
+    slow.release = new CountDownLatch(1);
+    now.addAndGet(1);
+    long arrival = directory.now();
+
+    ExecutorService executor = Executors.newFixedThreadPool(20);
+    try {
+      List<Future<Entry>> calls = new ArrayList<>();
+      for (int i = 0; i < 20; i++) {
+        calls.add(executor.submit(() -> directory.reloadConfig(arrival)));
+      }
+      Thread.sleep(300);
+      slow.release.countDown();
+      for (Future<Entry> call : calls) {
+        assertThat(call.get(10, TimeUnit.SECONDS)).isNotNull();
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+
+    assertThat(slow.reads.get()).isEqualTo(1);
+  }
+
+  @Test
+  void aReloadStartedAfterTheArrivalIsReusedWithoutReading() {
+    SlowConfig slow = new SlowConfig();
+    CachedDirectory directory = cacheOver(slow);
+    long arrival = directory.now();
+    now.addAndGet(5);
+    directory.reloadConfig(directory.now());
+    slow.reads.set(0);
+
+    directory.reloadConfig(arrival);
+
+    assertThat(slow.reads.get()).isZero();
+  }
+
+  @Test
+  void aReloadStartedBeforeTheArrivalIsNotReusedAndNeverRunsInParallelWithTheNext()
+      throws Exception {
+    SlowConfig slow = new SlowConfig();
+    CachedDirectory directory = cacheOver(slow);
+    slow.release = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<Entry> first = executor.submit(() -> directory.reloadConfig(directory.now()));
+      while (slow.reads.get() < 1) {
+        Thread.sleep(5);
+      }
+      now.addAndGet(5);
+      long laterArrival = directory.now();
+      Future<Entry> second = executor.submit(() -> directory.reloadConfig(laterArrival));
+      Thread.sleep(300);
+      assertThat(slow.running.get()).isEqualTo(1);
+
+      slow.release.countDown();
+      first.get(10, TimeUnit.SECONDS);
+      second.get(10, TimeUnit.SECONDS);
+    } finally {
+      executor.shutdownNow();
+    }
+
+    assertThat(slow.reads.get()).isEqualTo(2);
+    assertThat(slow.maxRunning.get()).isEqualTo(1);
+  }
+
+  @Test
+  void concurrentCallsOnAnExpiredConfigShareOneRead() throws Exception {
+    SlowConfig slow = new SlowConfig();
+    CachedDirectory directory = cacheOver(slow);
+    directory.config();
+    now.set(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
+    slow.reads.set(0);
+    slow.release = new CountDownLatch(1);
+    CountDownLatch started = new CountDownLatch(10);
+
+    ExecutorService executor = Executors.newFixedThreadPool(10);
+    try {
+      List<Future<Entry>> calls = new ArrayList<>();
+      for (int i = 0; i < 10; i++) {
+        calls.add(
+            executor.submit(
+                () -> {
+                  started.countDown();
+                  return directory.config();
+                }));
+      }
+      awaitQuietly(started);
+      Thread.sleep(300);
+      slow.release.countDown();
+      for (Future<Entry> call : calls) {
+        assertThat(call.get(10, TimeUnit.SECONDS)).isNotNull();
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+
+    assertThat(slow.reads.get()).isEqualTo(1);
+  }
+
+  @Test
+  void aFailedConfigReadReachesEveryWaiterAndTheNextCallReadsAgain() throws Exception {
+    server.shutDown(true);
+    CachedDirectory directory = cacheOver(new LdapDirectory(counting.ldap(), BASE));
+
+    assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);
+    assertThatThrownBy(() -> directory.reloadConfig(directory.now()))
+        .isInstanceOf(DirectoryException.class);
   }
 }

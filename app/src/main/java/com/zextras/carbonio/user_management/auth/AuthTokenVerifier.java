@@ -36,9 +36,10 @@ public class AuthTokenVerifier {
   }
 
   public Optional<VerifiedToken> verify(String encoded, boolean bypassCache) {
+    long arrival = cachedDirectory.now();
     Entry config = cachedDirectory.config();
     if (!knowsKeyVersion(encoded, config)) {
-      config = cachedDirectory.reloadConfig();
+      config = cachedDirectory.reloadConfig(arrival);
     }
     Optional<AuthTokenClaims> claims = verifySignature(encoded, config);
     if (claims.isEmpty()) {

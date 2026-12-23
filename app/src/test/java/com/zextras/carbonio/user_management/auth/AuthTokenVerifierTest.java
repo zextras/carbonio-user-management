@@ -194,6 +194,7 @@ class AuthTokenVerifierTest {
   void reloadsTheConfigOnceWhenTheKeyVersionIsUnknownThenSucceeds() throws Exception {
     verify(token("0", KEY_HEX, claims()));
     counting.reset();
+    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
     server.modify(
         "cn=config,cn=zimbra",
         new Modification(
@@ -210,6 +211,7 @@ class AuthTokenVerifierTest {
   void rejectsAKeyVersionStillUnknownAfterOneReload() {
     verify(token("0", KEY_HEX, claims()));
     counting.reset();
+    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
 
     assertThat(verify(token("7", OTHER_KEY_HEX, claims()))).isEmpty();
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
@@ -219,6 +221,7 @@ class AuthTokenVerifierTest {
   void doesNotReloadForANonNumericKeyVersion() {
     verify(token("0", KEY_HEX, claims()));
     counting.reset();
+    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
 
     assertThat(verify("x_" + "a".repeat(40) + "_00")).isEmpty();
     assertThat(counting.reads("cn=config,cn=zimbra")).isZero();
