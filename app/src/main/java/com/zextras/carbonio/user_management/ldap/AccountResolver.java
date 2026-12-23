@@ -1,51 +1,41 @@
 package com.zextras.carbonio.user_management.ldap;
 
 import com.unboundid.ldap.sdk.Entry;
-import com.unboundid.ldap.sdk.RDN;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraObjectClasses;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import javax.naming.ldap.Rdn;
 
 @ApplicationScoped
 public class AccountResolver {
 
-  private final LdapDirectory directory;
+  private final CachedDirectory directory;
 
   @Inject
-  public AccountResolver(LdapDirectory directory) {
+  public AccountResolver(CachedDirectory directory) {
     this.directory = directory;
   }
 
   public ResolvedAccount resolve(Entry account) {
-    return new Lookups(LdapDirectory.COS_ID_ATTRIBUTES).resolve(account);
+    return new Lookups().resolve(account);
   }
 
   public List<ResolvedAccount> resolveAll(List<Entry> accounts) {
-    Lookups lookups = new Lookups(LdapDirectory.COS_ID_ATTRIBUTES);
+    Lookups lookups = new Lookups();
     return accounts.stream().map(lookups::resolve).toList();
-  }
-
-  public ResolvedAccount resolveForMyself(Entry account) {
-    return new Lookups(LdapDirectory.COS_MYSELF_ATTRIBUTES).resolve(account);
   }
 
   private final class Lookups {
 
-    private final List<String> cosAttributes;
     private final Map<String, Optional<Entry>> domains = new HashMap<>();
     private final Map<String, Optional<Entry>> cosesById = new HashMap<>();
     private final Map<String, Optional<Entry>> cosesByName = new HashMap<>();
     private Entry config;
-
-    private Lookups(List<String> cosAttributes) {
-      this.cosAttributes = cosAttributes;
-    }
 
     private ResolvedAccount resolve(Entry account) {
       String name = accountName(account);
@@ -83,11 +73,11 @@ public class AccountResolver {
           external
               ? ZimbraObjectClasses.DEFAULT_EXTERNAL_COS_NAME
               : ZimbraObjectClasses.DEFAULT_COS_NAME,
-          cosName -> directory.cosByName(cosName, cosAttributes));
+          directory::cosByName);
     }
 
     private Optional<Entry> cosById(String id) {
-      return cosesById.computeIfAbsent(id, cosId -> directory.cosById(cosId, cosAttributes));
+      return cosesById.computeIfAbsent(id, directory::cosById);
     }
 
     private Entry config() {
@@ -103,29 +93,39 @@ public class AccountResolver {
     if (deliveryAddress != null) {
       return deliveryAddress;
     }
-    return nameFromDn(account.getDN());
+    return dnToEmail(account.getDN());
   }
 
-  private static String nameFromDn(String dn) {
-    try {
-      String localPart = null;
-      List<String> domainParts = new ArrayList<>();
-      for (RDN rdn : new com.unboundid.ldap.sdk.DN(dn).getRDNs()) {
-        String attribute = rdn.getAttributeNames()[0];
-        String value = rdn.getAttributeValues()[0];
-        if (localPart == null
-            && ("uid".equalsIgnoreCase(attribute) || "cn".equalsIgnoreCase(attribute))) {
-          localPart = value;
-        } else if ("dc".equalsIgnoreCase(attribute)) {
-          domainParts.add(value);
+  static String dnToEmail(String dn) {
+    String[] parts = dn.split(",");
+    StringBuilder domain = new StringBuilder(dn.length());
+    String localPart = null;
+    for (int i = 0; i < parts.length; i++) {
+      if (parts[i].startsWith("dc=")) {
+        if (domain.length() > 0) {
+          domain.append('.');
         }
+        domain.append(unescapeRdnValue(dn, parts[i].substring(3)));
+      } else if (i == 0 && parts[i].startsWith("uid=")) {
+        localPart = unescapeRdnValue(dn, parts[i].substring(4));
+      } else if (i == 0 && parts[i].startsWith("cn=")) {
+        localPart = unescapeRdnValue(dn, parts[i].substring(3));
       }
-      if (localPart == null || domainParts.isEmpty()) {
-        return dn;
-      }
-      return localPart + "@" + String.join(".", domainParts);
-    } catch (com.unboundid.ldap.sdk.LDAPException e) {
-      return dn;
     }
+    if (localPart == null) {
+      throw new DirectoryException("Unable to map dn [" + dn + "] to email", null);
+    }
+    return domain.length() == 0 ? localPart : localPart + "@" + domain;
+  }
+
+  private static String unescapeRdnValue(String dn, String value) {
+    try {
+      if (Rdn.unescapeValue(value) instanceof String unescaped) {
+        return unescaped;
+      }
+    } catch (IllegalArgumentException e) {
+      throw new DirectoryException("Unable to map dn [" + dn + "] to email", e);
+    }
+    throw new DirectoryException("Unable to map dn [" + dn + "] to email", null);
   }
 }

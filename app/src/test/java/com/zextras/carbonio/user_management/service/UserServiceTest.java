@@ -17,13 +17,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
+import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.AuthenticatedUser;
+import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +47,16 @@ class UserServiceTest {
     userMyselfCache = mock(UserMyselfCache.class);
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
     when(userMyselfCache.isCacheEnabled()).thenReturn(true);
+    when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
     userService = new UserService(directory, userInfoCache, userMyselfCache);
+  }
+
+  private static UserEntry entry(UserInfo info) {
+    return new UserEntry(info, List.of());
+  }
+
+  private static List<UserEntry> entries(UserInfo... infos) {
+    return java.util.Arrays.stream(infos).map(UserServiceTest::entry).toList();
   }
 
   private UserInfo sampleUserInfo() {
@@ -224,10 +234,9 @@ class UserServiceTest {
   class GetUserMyselfBypassWithRealCacheTests {
 
     private UserService serviceWithRealCache() {
-      ApplicationConfigService configService = mock(ApplicationConfigService.class);
-      when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.empty());
+      Ticker ticker = Ticker.systemTicker();
       UserMyselfCache realCache =
-          new UserMyselfCache(configService, Ticker.systemTicker(), Clock.systemUTC());
+          new UserMyselfCache(TestCacheSettings.of(900, ticker), ticker, Clock.systemUTC());
       return new UserService(directory, userInfoCache, realCache);
     }
 
@@ -286,7 +295,7 @@ class UserServiceTest {
     @Test
     void directorySuccess_cachesAndReturnsUserInfo() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
+      when(directory.byId("user-1")).thenReturn(Optional.of(entry(sampleUserInfo())));
 
       Optional<UserInfo> result = userService.getUserById("user-1");
 
@@ -294,7 +303,7 @@ class UserServiceTest {
       assertThat(result.get().userId()).isEqualTo("user-1");
       assertThat(result.get().cosId()).isEqualTo("cos-1");
       assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class));
+      verify(userInfoCache).put(any(UserInfo.class), any());
     }
 
     @Test
@@ -305,7 +314,7 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserById("user-1");
 
       assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any());
     }
 
     @Test
@@ -317,7 +326,7 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserById("user-1");
 
       assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any());
     }
   }
 
@@ -350,7 +359,7 @@ class UserServiceTest {
 
       assertThatThrownBy(() -> userService.getUserById("user-1"))
           .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any());
     }
 
     @Test
@@ -361,7 +370,7 @@ class UserServiceTest {
 
       assertThatThrownBy(() -> userService.getUserByEmail("user@example.com"))
           .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any());
     }
 
     @Test
@@ -385,7 +394,7 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
 
       assertThat(result).contains(userInfo);
-      verifyNoInteractions(directory);
+      verify(directory, never()).byEmail(any());
     }
 
     @Test
@@ -402,7 +411,7 @@ class UserServiceTest {
     @Test
     void directorySuccess_cachesAndReturnsUserInfo() throws Exception {
       when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(directory.byEmail("user@example.com")).thenReturn(Optional.of(sampleUserInfo()));
+      when(directory.byEmail("user@example.com")).thenReturn(Optional.of(entry(sampleUserInfo())));
 
       Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
 
@@ -410,7 +419,7 @@ class UserServiceTest {
       assertThat(result.get().email()).isEqualTo("user@example.com");
       assertThat(result.get().cosId()).isEqualTo("cos-1");
       assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class));
+      verify(userInfoCache).put(any(UserInfo.class), any());
     }
 
     @Test
@@ -421,7 +430,48 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
 
       assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any());
+    }
+  }
+
+  @Nested
+  class EmailIndexWithRealCacheTests {
+
+    private UserService serviceWithRealInfoCache() {
+      Ticker ticker = Ticker.systemTicker();
+      UserInfoCache realCache = new UserInfoCache(TestCacheSettings.of(900, ticker), ticker);
+      return new UserService(directory, realCache, userMyselfCache);
+    }
+
+    @Test
+    void looksUpTheCacheWithTheNormalizedAddress() {
+      when(directory.normalizeEmail("User@Example.com")).thenReturn("user@example.com");
+      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.of(sampleUserInfo()));
+
+      Optional<UserInfo> result = userService.getUserByEmail("User@Example.com");
+
+      assertThat(result).contains(sampleUserInfo());
+      verify(directory, never()).byEmail(any());
+    }
+
+    @Test
+    void anAliasLoadedOnceServesEveryAddressOfTheAccountFromTheCache() {
+      UserService service = serviceWithRealInfoCache();
+      when(directory.normalizeEmail(any()))
+          .thenAnswer(i -> i.<String>getArgument(0).toLowerCase());
+      when(directory.byEmail("alias@example.com"))
+          .thenReturn(
+              Optional.of(
+                  new UserEntry(
+                      sampleUserInfo(), List.of("alias@example.com", "old@example.com"))));
+
+      assertThat(service.getUserByEmail("ALIAS@example.com")).contains(sampleUserInfo());
+      assertThat(service.getUserByEmail("old@Example.com")).contains(sampleUserInfo());
+      assertThat(service.getUserByEmail("user@example.com")).contains(sampleUserInfo());
+      assertThat(service.getUserById("user-1")).contains(sampleUserInfo());
+
+      verify(directory, times(1)).byEmail(any());
+      verify(directory, never()).byId(any());
     }
   }
 
@@ -454,7 +504,7 @@ class UserServiceTest {
     @Test
     void cacheMiss_usesBatchLookup() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-1"))).thenReturn(List.of(sampleUserInfo()));
+      when(directory.byIds(List.of("user-1"))).thenReturn(entries(sampleUserInfo()));
 
       List<UserInfo> result = userService.getUsers(List.of("user-1"));
 
@@ -467,7 +517,7 @@ class UserServiceTest {
     @Test
     void deduplicatesUserIds() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-1"))).thenReturn(List.of(sampleUserInfo()));
+      when(directory.byIds(List.of("user-1"))).thenReturn(entries(sampleUserInfo()));
 
       List<UserInfo> result = userService.getUsers(List.of("user-1", "user-1"));
 
@@ -481,14 +531,14 @@ class UserServiceTest {
 
       assertThatThrownBy(() -> userService.getUsers(List.of("user-1")))
           .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache, never()).put(any(), any());
     }
 
     @Test
     void onlyMissesAreSentToTheDirectory() {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
       when(userInfoCache.getByUserId("user-2")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-2"))).thenReturn(List.of());
+      when(directory.byIds(List.of("user-2"))).thenReturn(entries());
 
       userService.getUsers(List.of("user-1", "user-2"));
 
@@ -499,7 +549,7 @@ class UserServiceTest {
     void returnsOnlyFoundUsers() {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
       when(userInfoCache.getByUserId("user-not-found")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-not-found"))).thenReturn(List.of());
+      when(directory.byIds(List.of("user-not-found"))).thenReturn(entries());
 
       List<UserInfo> result = userService.getUsers(List.of("user-1", "user-not-found"));
 
@@ -535,7 +585,7 @@ class UserServiceTest {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(userInfoCache.getByUserId("user-2")).thenReturn(Optional.of(u2));
       when(userInfoCache.getByUserId("user-3")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-1", "user-3"))).thenReturn(List.of(u3, u1));
+      when(directory.byIds(List.of("user-1", "user-3"))).thenReturn(entries(u3, u1));
 
       List<UserInfo> result = userService.getUsers(List.of("user-1", "user-2", "user-3"));
 

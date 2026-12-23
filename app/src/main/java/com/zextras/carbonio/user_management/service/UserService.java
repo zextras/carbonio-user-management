@@ -9,6 +9,7 @@ import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.AuthenticatedUser;
+import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.ArrayList;
@@ -125,19 +126,21 @@ public class UserService {
     }
 
     // Coalesce concurrent lookups for the same userId
-    return coalesce(inflightById, userId, () -> directory.byId(userId).map(this::cacheInfo));
+    return coalesce(inflightById, userId, () -> directory.byId(userId).map(this::cacheEntry));
   }
 
   public Optional<UserInfo> getUserByEmail(String email) {
     logger.debug("GetUserByEmail requested: {}", email);
 
-    Optional<UserInfo> cached = userInfoCache.getByEmail(email);
+    String address = directory.normalizeEmail(email);
+    Optional<UserInfo> cached = userInfoCache.getByEmail(address);
     if (cached.isPresent()) {
       return cached;
     }
 
     // Coalesce concurrent lookups for the same email
-    return coalesce(inflightByEmail, email, () -> directory.byEmail(email).map(this::cacheInfo));
+    return coalesce(
+        inflightByEmail, address, () -> directory.byEmail(address).map(this::cacheEntry));
   }
 
   public List<UserInfo> getUsers(List<String> userIds) {
@@ -152,8 +155,8 @@ public class UserService {
     }
 
     if (!misses.isEmpty()) {
-      for (UserInfo info : directory.byIds(misses)) {
-        results.put(info.userId(), cacheInfo(info));
+      for (UserEntry entry : directory.byIds(misses)) {
+        results.put(entry.info().userId(), cacheEntry(entry));
       }
     }
 
@@ -169,6 +172,13 @@ public class UserService {
     }
     userInfoCache.put(userInfo);
     return userInfo;
+  }
+
+  private UserInfo cacheEntry(UserEntry entry) {
+    if (userInfoCache.isCacheEnabled()) {
+      userInfoCache.put(entry.info(), entry.aliases());
+    }
+    return entry.info();
   }
 
   private UserMyself cacheMyself(String userId, String token, UserMyself myself, long expiresAt) {

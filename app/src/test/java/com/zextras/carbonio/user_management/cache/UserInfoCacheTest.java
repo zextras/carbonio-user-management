@@ -5,15 +5,10 @@
 package com.zextras.carbonio.user_management.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.record.UserInfo;
-import java.util.Optional;
+import java.util.List;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -24,17 +19,14 @@ class UserInfoCacheTest {
 
   private static final long DEFAULT_TTL_SECONDS = 900;
 
-  private ApplicationConfigService configService;
   private AtomicLong currentTime;
   private UserInfoCache cache;
 
   @BeforeEach
   void setUp() {
-    configService = mock(ApplicationConfigService.class);
-    when(configService.get("cache.userinfo-ttl")).thenReturn(Optional.empty());
     currentTime = new AtomicLong(0);
     Ticker ticker = currentTime::get;
-    cache = new UserInfoCache(configService, ticker);
+    cache = new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, ticker), ticker);
   }
 
   private UserInfo sampleUser(String id, String email) {
@@ -110,7 +102,8 @@ class UserInfoCacheTest {
 
   @Test
   void holdsAtMostTheConfiguredNumberOfEntries() {
-    UserInfoCache small = new UserInfoCache(configService, currentTime::get, 2);
+    UserInfoCache small =
+        new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, currentTime::get), currentTime::get);
     for (int i = 0; i < 10; i++) {
       small.put(sampleUser("user-" + i, "user" + i + "@example.com"));
     }
@@ -163,53 +156,118 @@ class UserInfoCacheTest {
   }
 
   @Test
-  void isCacheEnabled_returnsTrueWhenConfigAbsent() {
+  void isCacheEnabled_returnsTrueWhenTtlPositive() {
     assertThat(cache.isCacheEnabled()).isTrue();
   }
 
   @Test
   void isCacheEnabled_returnsFalseWhenTtlZero() {
-    when(configService.get("cache.userinfo-ttl")).thenReturn(Optional.of("0"));
-    UserInfoCache zeroCache = new UserInfoCache(configService, currentTime::get);
+    UserInfoCache zeroCache =
+        new UserInfoCache(TestCacheSettings.of(0, currentTime::get), currentTime::get);
 
     assertThat(zeroCache.isCacheEnabled()).isFalse();
   }
 
   @Test
+  void isCacheEnabled_returnsFalseWhenTtlNegative() {
+    UserInfoCache negative =
+        new UserInfoCache(TestCacheSettings.of(-1, currentTime::get), currentTime::get);
+
+    assertThat(negative.isCacheEnabled()).isFalse();
+  }
+
+  @Test
   void customTtlOverridesDefault() {
-    long customTtlSeconds = 21600; // 6 hours
-    when(configService.get("cache.userinfo-ttl")).thenReturn(Optional.of("21600"));
-    UserInfoCache customCache = new UserInfoCache(configService, currentTime::get);
+    long customTtlSeconds = 21600;
+    UserInfoCache customCache =
+        new UserInfoCache(
+            TestCacheSettings.of(customTtlSeconds, currentTime::get), currentTime::get);
 
     customCache.put(sampleUser("user-1", "u@x.com"));
 
-    // Just before 6h → still in cache
     currentTime.set(TimeUnit.SECONDS.toNanos(customTtlSeconds - 1));
     assertThat(customCache.getByUserId("user-1")).isPresent();
 
-    // Just after 6h → expired
     currentTime.set(TimeUnit.SECONDS.toNanos(customTtlSeconds + 1));
     assertThat(customCache.getByUserId("user-1")).isEmpty();
   }
 
   @Test
-  void ttlConfigIsCachedFor60sAndRefreshedAfter() {
-    when(configService.get("cache.userinfo-ttl")).thenReturn(Optional.of("3600"));
+  void findsTheUserByEveryAliasAndOldAddressInAnyCase() {
+    UserInfo user = sampleUser("user-1", "User@Example.com");
+    cache.put(user, List.of("Alias@example.com", "OLD@example.com"));
 
-    // First read → fetches from consul
-    cache.readTtlSeconds();
-    verify(configService, times(1)).get("cache.userinfo-ttl");
+    assertThat(cache.getByEmail("user@example.com")).contains(user);
+    assertThat(cache.getByEmail("USER@EXAMPLE.COM")).contains(user);
+    assertThat(cache.getByEmail("alias@example.com")).contains(user);
+    assertThat(cache.getByEmail("ALIAS@example.com")).contains(user);
+    assertThat(cache.getByEmail("old@example.com")).contains(user);
+    assertThat(cache.getByEmail("other@example.com")).isEmpty();
+  }
 
-    // Second read within 60s → served from local cache, no consul call
-    currentTime.set(TimeUnit.SECONDS.toNanos(30));
-    cache.readTtlSeconds();
-    verify(configService, times(1)).get("cache.userinfo-ttl");
+  @Test
+  void invalidateDropsAllTheAddressesOfTheEntry() {
+    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
 
-    // After 61s → config cache expired, re-fetches from consul
-    currentTime.set(TimeUnit.SECONDS.toNanos(61));
-    when(configService.get("cache.userinfo-ttl")).thenReturn(Optional.of("7200"));
-    long newTtl = cache.readTtlSeconds();
-    verify(configService, times(2)).get("cache.userinfo-ttl");
-    assertThat(newTtl).isEqualTo(7200);
+    cache.invalidate("user-1");
+
+    assertThat(cache.getByEmail("user@example.com")).isEmpty();
+    assertThat(cache.getByEmail("alias@example.com")).isEmpty();
+  }
+
+  @Test
+  void expiryDropsAllTheAddressesOfTheEntry() {
+    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+
+    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
+
+    assertThat(cache.getByEmail("alias@example.com")).isEmpty();
+    assertThat(cache.getByUserId("user-1")).isEmpty();
+  }
+
+  @Test
+  void evictionDropsAllTheAddressesOfTheEntry() {
+    UserInfoCache small =
+        new UserInfoCache(
+            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 1, currentTime::get), currentTime::get);
+    for (int i = 0; i < 10; i++) {
+      small.put(sampleUser("user-" + i, "user" + i + "@example.com"), List.of("alias" + i + "@example.com"));
+    }
+
+    for (int i = 0; i < 10; i++) {
+      boolean byId = small.getByUserId("user-" + i).isPresent();
+      assertThat(small.getByEmail("alias" + i + "@example.com").isPresent()).isEqualTo(byId);
+      assertThat(small.getByEmail("user" + i + "@example.com").isPresent()).isEqualTo(byId);
+    }
+  }
+
+  @Test
+  void aliasMovedToAnotherUserSurvivesTheEvictionOfTheFirst() {
+    cache.put(sampleUser("user-1", "one@example.com"), List.of("shared@example.com"));
+    cache.put(sampleUser("user-2", "two@example.com"), List.of("shared@example.com"));
+
+    cache.invalidate("user-1");
+
+    assertThat(cache.getByEmail("shared@example.com"))
+        .get()
+        .extracting(UserInfo::userId)
+        .isEqualTo("user-2");
+  }
+
+  @Test
+  void aliasRemovedByAReputIsNoLongerFound() {
+    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    cache.put(sampleUser("user-1", "user@example.com"), List.of());
+
+    assertThat(cache.getByEmail("alias@example.com")).isEmpty();
+    assertThat(cache.getByEmail("user@example.com")).isPresent();
+  }
+
+  @Test
+  void aliasStillHeldIsKeptByAReput() {
+    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+    cache.put(sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
+
+    assertThat(cache.getByEmail("alias@example.com")).isPresent();
   }
 }

@@ -7,13 +7,17 @@ import java.util.Optional;
 
 public interface UserDirectory {
 
-  Optional<UserInfo> byId(String userId);
+  String normalizeEmail(String email);
 
-  Optional<UserInfo> byEmail(String email);
+  Optional<UserEntry> byId(String userId);
 
-  List<UserInfo> byIds(List<String> userIds);
+  Optional<UserEntry> byEmail(String normalizedEmail);
+
+  List<UserEntry> byIds(List<String> userIds);
 
   Optional<AuthenticatedUser> byToken(String token);
+
+  record UserEntry(UserInfo info, List<String> aliases) {}
 
   record AuthenticatedUser(UserMyself myself, long sessionLifetimeMs) {}
 }

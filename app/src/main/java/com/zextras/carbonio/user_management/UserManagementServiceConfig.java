@@ -33,15 +33,16 @@ public final class UserManagementServiceConfig {
 
     @ConfigKey(
         description =
-            "Max time to live of the cached current-user information, in seconds, capped by the"
-                + " remaining validity of the token; 0 or a negative value disables the cache")
-    public static final String CACHE_USERMYSELF_TTL = "cache.usermyself-ttl";
+            "Time to live, in seconds, of every cached value (users, COS, domains, servers,"
+                + " global config); a current-user entry never outlives its token; 0 or a negative"
+                + " value disables all caches")
+    public static final String CACHE_TTL = "cache.ttl";
 
     @ConfigKey(
         description =
-            "Time to live of the cached user information, in seconds; 0 or a negative value"
-                + " disables the cache")
-    public static final String CACHE_USERINFO_TTL = "cache.userinfo-ttl";
+            "Maximum number of entries of each cache; read once at startup, a change needs a"
+                + " restart")
+    public static final String CACHE_MAX_ENTRIES = "cache.max-entries";
 
     @ConfigKey(
         description = "LDAP bind DN, written by carbonio-user-management-setup",
@@ -59,8 +60,6 @@ public final class UserManagementServiceConfig {
     public static final String LDAP_BASE_DN = "ldap.base-dn";
   }
 
-  public static final long DEFAULT_CACHE_TTL_SECONDS = 900;
-  public static final long CACHE_MAX_ENTRIES = 100_000;
   public static final int LDAP_POOL_SIZE = 5;
   public static final int LDAP_MAX_POOL_SIZE = 20;
   public static final int LDAP_CONNECT_TIMEOUT_MILLIS = 5_000;
@@ -76,7 +75,6 @@ public final class UserManagementServiceConfig {
     public static final String ACCOUNT_STATUS = "zimbraAccountStatus";
     public static final String IS_EXTERNAL_VIRTUAL_ACCOUNT = "zimbraIsExternalVirtualAccount";
     public static final String IS_ADMIN_ACCOUNT = "zimbraIsAdminAccount";
-    public static final String IS_DELEGATED_ADMIN_ACCOUNT = "zimbraIsDelegatedAdminAccount";
     public static final String MAIL_DELIVERY_ADDRESS = "zimbraMailDeliveryAddress";
     public static final String MAIL_ALIAS = "zimbraMailAlias";
     public static final String OLD_MAIL_ADDRESS = "zimbraOldMailAddress";
@@ -85,7 +83,6 @@ public final class UserManagementServiceConfig {
     public static final String COS_ID = "zimbraCOSId";
     public static final String DOMAIN_NAME = "zimbraDomainName";
     public static final String DOMAIN_TYPE = "zimbraDomainType";
-    public static final String DOMAIN_STATUS = "zimbraDomainStatus";
     public static final String DOMAIN_ALIAS_TARGET_ID = "zimbraDomainAliasTargetId";
     public static final String DOMAIN_DEFAULT_COS_ID = "zimbraDomainDefaultCOSId";
     public static final String DOMAIN_DEFAULT_EXTERNAL_COS_ID =
@@ -100,11 +97,6 @@ public final class UserManagementServiceConfig {
     public static final String AUTH_TOKEN_VALIDITY_VALUE = "zimbraAuthTokenValidityValue";
     public static final String AUTH_TOKEN_VALIDITY_VALUE_ENABLED =
         "zimbraAuthTokenValidityValueEnabled";
-    public static final String MEMBER_OF = "zimbraMemberOf";
-    public static final String MAIL = "mail";
-    public static final String MAIL_FORWARDING_ADDRESS = "zimbraMailForwardingAddress";
-    public static final String IS_ADMIN_GROUP = "zimbraIsAdminGroup";
-    public static final String ACE = "zimbraACE";
   }
 
   public static final class ZimbraObjectClasses {
@@ -115,8 +107,6 @@ public final class UserManagementServiceConfig {
     public static final String DOMAIN = "zimbraDomain";
     public static final String COS = "zimbraCOS";
     public static final String SERVER = "zimbraServer";
-    public static final String DISTRIBUTION_LIST = "zimbraDistributionList";
-    public static final String GROUP = "zimbraGroup";
     public static final String DEFAULT_COS_NAME = "default";
     public static final String DEFAULT_EXTERNAL_COS_NAME = "defaultExternal";
   }

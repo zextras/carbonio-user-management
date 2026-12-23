@@ -5,18 +5,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Entry;
-import com.unboundid.ldap.sdk.LDAPInterface;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
-import com.unboundid.ldap.sdk.SearchRequest;
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.auth.AuthTokenVerifier;
+import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
+import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Clock;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -124,13 +123,30 @@ class LdapUserDirectoryTest {
         "zimbraId: " + SECOND_USER_ID,
         "zimbraMailDeliveryAddress: second@example.com");
 
-    LdapDirectory ldap = new LdapDirectory(server.getConnectionPool(2), BASE);
-    directory =
-        new LdapUserDirectory(
-            ldap,
-            new AccountResolver(ldap),
-            new AuthTokenVerifier(ldap, Clock.systemUTC()),
-            Clock.systemUTC());
+    directory = directoryOver(new LdapDirectory(server.getConnectionPool(2), BASE));
+  }
+
+  private static CachedDirectory cachedOver(LdapDirectory ldap) {
+    Ticker ticker = Ticker.systemTicker();
+    return new CachedDirectory(ldap, TestCacheSettings.of(900, ticker), ticker);
+  }
+
+  private static LdapUserDirectory directoryOver(LdapDirectory ldap) {
+    CachedDirectory cached = cachedOver(ldap);
+    return new LdapUserDirectory(
+        ldap,
+        cached,
+        new AccountResolver(cached),
+        new AuthTokenVerifier(cached, ldap, Clock.systemUTC()),
+        Clock.systemUTC());
+  }
+
+  private Optional<UserInfo> byId(String id) {
+    return directory.byId(id).map(UserEntry::info);
+  }
+
+  private Optional<UserInfo> byEmail(String email) {
+    return directory.byEmail(directory.normalizeEmail(email)).map(UserEntry::info);
   }
 
   @AfterEach
@@ -143,7 +159,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void mapsTheAccount() {
-      UserInfo info = directory.byId(USER_ID).orElseThrow();
+      UserInfo info = byId(USER_ID).orElseThrow();
 
       assertThat(info)
           .isEqualTo(
@@ -161,7 +177,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void explicitCosWinsOverTheDomainDefault() {
-      UserInfo info = directory.byId(EXPLICIT_COS_USER_ID).orElseThrow();
+      UserInfo info = byId(EXPLICIT_COS_USER_ID).orElseThrow();
 
       assertThat(info.cosId()).isEqualTo(EXPLICIT_COS_ID);
       assertThat(info.fullName()).isEmpty();
@@ -175,7 +191,7 @@ class LdapUserDirectoryTest {
           "uid=explicit," + BASE,
           new Modification(ModificationType.REPLACE, "zimbraCOSId", "missing-cos"));
 
-      assertThat(directory.byId(EXPLICIT_COS_USER_ID).orElseThrow().cosId())
+      assertThat(byId(EXPLICIT_COS_USER_ID).orElseThrow().cosId())
           .isEqualTo("missing-cos");
     }
 
@@ -185,12 +201,12 @@ class LdapUserDirectoryTest {
           "zimbraDomainName=example.com," + BASE,
           new Modification(ModificationType.DELETE, "zimbraDomainDefaultCOSId"));
 
-      assertThat(directory.byId(USER_ID).orElseThrow().cosId()).isEqualTo(DEFAULT_COS_ID);
+      assertThat(byId(USER_ID).orElseThrow().cosId()).isEqualTo(DEFAULT_COS_ID);
     }
 
     @Test
     void guestsUseTheExternalCos() {
-      UserInfo guest = directory.byId(GUEST_ID).orElseThrow();
+      UserInfo guest = byId(GUEST_ID).orElseThrow();
 
       assertThat(guest.type()).isEqualTo("GUEST");
       assertThat(guest.cosId()).isEqualTo(EXTERNAL_COS_ID);
@@ -202,7 +218,7 @@ class LdapUserDirectoryTest {
           "zimbraDomainName=example.com," + BASE,
           new Modification(ModificationType.DELETE, "zimbraPublicServiceHostname"));
 
-      assertThat(directory.byId(USER_ID).orElseThrow().domain()).isEqualTo("example.com");
+      assertThat(byId(USER_ID).orElseThrow().domain()).isEqualTo("example.com");
     }
 
     @Test
@@ -215,13 +231,13 @@ class LdapUserDirectoryTest {
           new Modification(
               ModificationType.ADD, "zimbraPublicServiceHostname", "global.example.com"));
 
-      assertThat(directory.byId(USER_ID).orElseThrow().domain())
+      assertThat(byId(USER_ID).orElseThrow().domain())
           .isEqualTo("https://global.example.com");
     }
 
     @Test
     void unknownIdIsEmpty() {
-      assertThat(directory.byId("nope")).isEmpty();
+      assertThat(byId("nope")).isEmpty();
     }
   }
 
@@ -230,15 +246,15 @@ class LdapUserDirectoryTest {
 
     @Test
     void findsByPrimaryAliasAndOldAddressIgnoringCase() {
-      assertThat(directory.byEmail("user@example.com"))
+      assertThat(byEmail("user@example.com"))
           .get()
           .extracting(UserInfo::userId)
           .isEqualTo(USER_ID);
-      assertThat(directory.byEmail("ALIAS@example.com"))
+      assertThat(byEmail("ALIAS@example.com"))
           .get()
           .extracting(UserInfo::userId)
           .isEqualTo(USER_ID);
-      assertThat(directory.byEmail("old@example.com"))
+      assertThat(byEmail("old@example.com"))
           .get()
           .extracting(UserInfo::userId)
           .isEqualTo(USER_ID);
@@ -246,7 +262,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void findsThroughAnAliasDomain() {
-      assertThat(directory.byEmail("user@alias.example"))
+      assertThat(byEmail("user@alias.example"))
           .get()
           .extracting(UserInfo::userId)
           .isEqualTo(USER_ID);
@@ -254,18 +270,19 @@ class LdapUserDirectoryTest {
 
     @Test
     void addsTheDefaultDomainToALocalPart() {
-      assertThat(directory.byEmail("user")).get().extracting(UserInfo::userId).isEqualTo(USER_ID);
+      assertThat(byEmail("user")).get().extracting(UserInfo::userId).isEqualTo(USER_ID);
     }
 
     @Test
     void unknownAddressIsEmpty() {
-      assertThat(directory.byEmail("nobody@example.com")).isEmpty();
+      assertThat(byEmail("nobody@example.com")).isEmpty();
     }
   }
 
   @Test
   void batchReturnsOnlyExistingAccounts() {
-    List<UserInfo> users = directory.byIds(List.of(USER_ID, "nope", GUEST_ID));
+    List<UserInfo> users =
+        directory.byIds(List.of(USER_ID, "nope", GUEST_ID)).stream().map(UserEntry::info).toList();
 
     assertThat(users).extracting(UserInfo::userId).containsExactlyInAnyOrder(USER_ID, GUEST_ID);
   }
@@ -273,55 +290,38 @@ class LdapUserDirectoryTest {
   @Nested
   class DirectoryReads {
 
-    private final List<String> reads = new ArrayList<>();
+    private CountingLdap counting;
 
-    private LdapDirectory countingLdap() throws Exception {
-      LDAPInterface pool = server.getConnectionPool(1);
-      LDAPInterface counting =
-          (LDAPInterface)
-              Proxy.newProxyInstance(
-                  LDAPInterface.class.getClassLoader(),
-                  new Class<?>[] {LDAPInterface.class},
-                  (proxy, method, args) -> {
-                    if (method.getName().equals("search") && args[0] instanceof SearchRequest r) {
-                      reads.add(r.getFilter().toString());
-                    } else if (method.getName().equals("getEntry")) {
-                      reads.add(String.valueOf(args[0]));
-                    }
-                    try {
-                      return method.invoke(pool, args);
-                    } catch (InvocationTargetException e) {
-                      throw e.getCause();
-                    }
-                  });
-      return new LdapDirectory(counting, BASE);
+    @BeforeEach
+    void countReads() throws Exception {
+      counting = new CountingLdap(server.getConnectionPool(1));
     }
 
-    private LdapUserDirectory directoryOver(LdapDirectory ldap) {
-      return new LdapUserDirectory(
-          ldap,
-          new AccountResolver(ldap),
-          new AuthTokenVerifier(ldap, Clock.systemUTC()),
-          Clock.systemUTC());
+    private List<String> reads() {
+      return counting.reads();
+    }
+
+    private LdapDirectory countingLdap() throws Exception {
+      return new LdapDirectory(counting.ldap(), BASE);
     }
 
     @Test
     void aBatchReadsEachDomainAndCosOnce() throws Exception {
-      List<UserInfo> users =
+      List<UserEntry> users =
           directoryOver(countingLdap())
               .byIds(List.of(USER_ID, SECOND_USER_ID, EXPLICIT_COS_USER_ID, GUEST_ID));
 
       assertThat(users).hasSize(4);
-      assertThat(reads).filteredOn(r -> r.contains("zimbraDomainName=")).hasSize(1);
-      assertThat(reads).filteredOn(r -> r.contains(DOMAIN_COS_ID)).hasSize(1);
-      assertThat(reads).hasSize(5);
+      assertThat(reads()).filteredOn(r -> r.contains("zimbraDomainName=")).hasSize(1);
+      assertThat(reads()).filteredOn(r -> r.contains(DOMAIN_COS_ID)).hasSize(1);
+      assertThat(reads()).hasSize(5);
     }
 
     @Test
     void theGlobalConfigIsReadOnlyWhenTheDomainDoesNotAnswer() throws Exception {
       directoryOver(countingLdap()).byIds(List.of(USER_ID, SECOND_USER_ID));
 
-      assertThat(reads).noneMatch(r -> r.equals(LdapDirectory.CONFIG_DN));
+      assertThat(reads()).noneMatch(r -> r.equals(LdapDirectory.CONFIG_DN));
     }
 
     @Test
@@ -363,11 +363,12 @@ class LdapUserDirectoryTest {
   class Myself {
 
     private UserMyself myself(String id) throws Exception {
+      CachedDirectory cached = cachedOver(ldap());
       return UserMapper.toUserMyself(
-          new AccountResolver(ldap())
-              .resolveForMyself(
+          new AccountResolver(cached)
+              .resolve(
                   ldap().accountById(id, LdapDirectory.ACCOUNT_MYSELF_ATTRIBUTES).orElseThrow()),
-          ldap()::serverByName);
+          cached::serverByName);
     }
 
     private LdapDirectory ldap() throws Exception {

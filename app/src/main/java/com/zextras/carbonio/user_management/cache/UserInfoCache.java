@@ -9,103 +9,101 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
 import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
-import com.zextras.carbonio.user_management.UserManagementServiceConfig;
-import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 /**
- * Cache for {@link UserInfo}, keyed by userId with a secondary index by email.
+ * Cache for {@link UserInfo}, keyed by userId with a secondary index by address.
  *
- * <p>Each entry's TTL is read from config ({@code cache.userinfo-ttl}) at insertion time via
- * Caffeine's {@code VarExpiration} API, so config changes on Consul take effect immediately without
- * restart.
+ * <p>Each entry's TTL is read from {@code cache.ttl} at insertion time via Caffeine's {@code
+ * VarExpiration} API, so config changes on Consul take effect immediately without restart. The
+ * cache holds at most {@code cache.max-entries} entries.
  *
- * <p>Caffeine doesn't support multi-key lookup natively. The secondary index ({@code
- * emailToUserId}) is a ConcurrentHashMap kept in sync via Caffeine's {@code removalListener}: when
- * an entry expires, is evicted or is invalidated, the listener removes the corresponding email
- * mapping unless the cache already holds a newer entry with that email.
- *
- * <p>The cache holds at most {@link UserManagementServiceConfig#CACHE_MAX_ENTRIES} entries and
- * evicts the ones least likely to be used again.
+ * <p>The index ({@code addressToUserId}) maps the lowercased primary email, every {@code
+ * zimbraMailAlias} and every {@code zimbraOldMailAddress} of the entry to its userId. Caffeine's
+ * {@code removalListener} drops the index keys of an expired, evicted, replaced or invalidated
+ * entry, but only those that still point to that userId and that the cache does not hold in a newer
+ * value of the same user.
  */
 @Singleton
 public class UserInfoCache {
 
-  private static final long CONFIG_CACHE_SECONDS = 60;
+  private record Cached(UserInfo info, Set<String> addresses) {}
 
-  private final Cache<String, UserInfo> cache;
-  private final ConcurrentHashMap<String, String> emailToUserId;
-  private final ApplicationConfigService configService;
-  private final Cache<String, Long> ttlCache;
+  private final Cache<String, Cached> cache;
+  private final ConcurrentHashMap<String, String> addressToUserId;
+  private final CacheSettings settings;
 
   @Inject
-  public UserInfoCache(ApplicationConfigService configService, Ticker ticker) {
-    this(configService, ticker, UserManagementServiceConfig.CACHE_MAX_ENTRIES);
-  }
-
-  UserInfoCache(ApplicationConfigService configService, Ticker ticker, long maxEntries) {
-    this.configService = configService;
-    this.emailToUserId = new ConcurrentHashMap<>();
-    this.ttlCache =
-        Caffeine.newBuilder()
-            .ticker(ticker)
-            .expireAfterWrite(CONFIG_CACHE_SECONDS, TimeUnit.SECONDS)
-            .build();
-
+  public UserInfoCache(CacheSettings settings, Ticker ticker) {
+    this.settings = settings;
+    this.addressToUserId = new ConcurrentHashMap<>();
     this.cache =
         Caffeine.newBuilder()
             .ticker(ticker)
             .executor(Runnable::run)
-            .maximumSize(maxEntries)
-            .expireAfter(
-                Expiry.<String, UserInfo>creating((k, v) -> Duration.ofNanos(Long.MAX_VALUE)))
+            .maximumSize(settings.maxEntries())
+            .expireAfter(Expiry.<String, Cached>creating((k, v) -> Duration.ofNanos(Long.MAX_VALUE)))
             .removalListener(
-                (String key, UserInfo value, RemovalCause cause) -> {
-                  if (key != null
-                      && value != null
-                      && value.email() != null
-                      && !holdsEmail(key, value.email())) {
-                    emailToUserId.remove(value.email(), key);
+                (String key, Cached value, RemovalCause cause) -> {
+                  if (key != null && value != null) {
+                    for (String address : value.addresses()) {
+                      if (!holdsAddress(key, address)) {
+                        addressToUserId.remove(address, key);
+                      }
+                    }
                   }
                 })
             .build();
   }
 
-  private boolean holdsEmail(String userId, String email) {
-    UserInfo current = cache.policy().getIfPresentQuietly(userId);
-    return current != null && email.equals(current.email());
+  private boolean holdsAddress(String userId, String address) {
+    Cached current = cache.policy().getIfPresentQuietly(userId);
+    return current != null && current.addresses().contains(address);
   }
 
   public Optional<UserInfo> getByUserId(String userId) {
-    return Optional.ofNullable(cache.getIfPresent(userId));
+    return Optional.ofNullable(cache.getIfPresent(userId)).map(Cached::info);
   }
 
   public Optional<UserInfo> getByEmail(String email) {
-    String userId = emailToUserId.get(email);
+    String address = lower(email);
+    String userId = addressToUserId.get(address);
     if (userId == null) {
       return Optional.empty();
     }
     return Optional.ofNullable(cache.getIfPresent(userId))
-        .filter(userInfo -> email.equals(userInfo.email()));
+        .filter(cached -> cached.addresses().contains(address))
+        .map(Cached::info);
   }
 
   public void put(UserInfo userInfo) {
-    long ttlSeconds = readTtlSeconds();
+    put(userInfo, Set.of());
+  }
+
+  public void put(UserInfo userInfo, Collection<String> aliases) {
+    Set<String> addresses = new HashSet<>();
+    if (userInfo.email() != null) {
+      addresses.add(lower(userInfo.email()));
+    }
+    aliases.forEach(alias -> addresses.add(lower(alias)));
     cache
         .policy()
         .expireVariably()
         .orElseThrow()
-        .put(userInfo.userId(), userInfo, Duration.ofSeconds(ttlSeconds));
-    if (userInfo.email() != null) {
-      emailToUserId.put(userInfo.email(), userInfo.userId());
-    }
+        .put(
+            userInfo.userId(),
+            new Cached(userInfo, Set.copyOf(addresses)),
+            Duration.ofSeconds(settings.ttlSeconds()));
+    addresses.forEach(address -> addressToUserId.put(address, userInfo.userId()));
   }
 
   public void invalidate(String userId) {
@@ -114,20 +112,14 @@ public class UserInfoCache {
 
   void clearAll() {
     cache.invalidateAll();
-    emailToUserId.clear();
+    addressToUserId.clear();
   }
 
   public boolean isCacheEnabled() {
-    return readTtlSeconds() > 0;
+    return settings.enabled();
   }
 
-  public long readTtlSeconds() {
-    return ttlCache.get(
-        "userinfo-ttl",
-        k ->
-            configService
-                .get(ApplicationConfig.CACHE_USERINFO_TTL)
-                .map(Long::parseLong)
-                .orElse(UserManagementServiceConfig.DEFAULT_CACHE_TTL_SECONDS));
+  private static String lower(String address) {
+    return address.toLowerCase(Locale.ROOT);
   }
 }

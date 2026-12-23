@@ -5,20 +5,14 @@
 package com.zextras.carbonio.user_management.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -27,17 +21,21 @@ import org.junit.jupiter.api.Test;
 
 class UserMyselfCacheTest {
 
-  private ApplicationConfigService configService;
   private AtomicLong currentTime;
   private UserMyselfCache cache;
 
   @BeforeEach
   void setUp() {
-    configService = mock(ApplicationConfigService.class);
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.empty());
     currentTime = new AtomicLong(0);
+    cache = cacheWith(900, 100_000);
+  }
+
+  private UserMyselfCache cacheWith(long ttlSeconds, long maxEntries) {
     Ticker ticker = currentTime::get;
-    cache = new UserMyselfCache(configService, ticker, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+    return new UserMyselfCache(
+        TestCacheSettings.of(ttlSeconds, maxEntries, ticker),
+        ticker,
+        Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
   }
 
   private UserMyself sampleMyself() {
@@ -58,22 +56,17 @@ class UserMyselfCacheTest {
 
   @Test
   void isCacheEnabled_returnsTrueWhenTtlPositive() {
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("60"));
-
     assertThat(cache.isCacheEnabled()).isTrue();
   }
 
   @Test
   void isCacheEnabled_returnsFalseWhenTtlZero() {
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("0"));
-
-    assertThat(cache.isCacheEnabled()).isFalse();
+    assertThat(cacheWith(0, 100_000).isCacheEnabled()).isFalse();
   }
 
   @Test
-  void isCacheEnabled_returnsTrueWhenConfigAbsent() {
-    // setUp already sets config to Optional.empty()
-    assertThat(cache.isCacheEnabled()).isTrue();
+  void isCacheEnabled_returnsFalseWhenTtlNegative() {
+    assertThat(cacheWith(-5, 100_000).isCacheEnabled()).isFalse();
   }
 
   @Test
@@ -90,10 +83,7 @@ class UserMyselfCacheTest {
 
   @Test
   void aLongConfiguredTtlIsStillCappedByTheToken() {
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("43200"));
-    UserMyselfCache configCache =
-        new UserMyselfCache(
-            configService, currentTime::get, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+    UserMyselfCache configCache = cacheWith(43200, 100_000);
 
     configCache.put("token-abc", "user-1", sampleMyself(), TimeUnit.HOURS.toMillis(1));
 
@@ -105,9 +95,7 @@ class UserMyselfCacheTest {
 
   @Test
   void holdsAtMostTheConfiguredNumberOfEntries() {
-    UserMyselfCache small =
-        new UserMyselfCache(
-            configService, currentTime::get, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC), 2);
+    UserMyselfCache small = cacheWith(900, 2);
     for (int i = 0; i < 10; i++) {
       small.put("token-" + i, "user-" + i, sampleMyself(), 30_000L);
     }
@@ -148,10 +136,7 @@ class UserMyselfCacheTest {
   @Test
   void ttlUsesMinOfConfigAndRemaining() {
     // Config = 5 seconds, remaining = 30 seconds -> should use 5s
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("5"));
-    UserMyselfCache configCache =
-        new UserMyselfCache(
-            configService, currentTime::get, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+    UserMyselfCache configCache = cacheWith(5, 100_000);
 
     configCache.put("token-abc", "user-1", sampleMyself(), 30_000L);
 
@@ -162,10 +147,7 @@ class UserMyselfCacheTest {
   @Test
   void ttlUsesRemainingWhenSmallerThanConfig() {
     // Config = 60 seconds, remaining = 5 seconds -> should use 5s
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("60"));
-    UserMyselfCache configCache =
-        new UserMyselfCache(
-            configService, currentTime::get, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+    UserMyselfCache configCache = cacheWith(60, 100_000);
 
     configCache.put("token-abc", "user-1", sampleMyself(), 5_000L);
 
@@ -257,26 +239,5 @@ class UserMyselfCacheTest {
 
     assertThat(cache.getByToken("token-A")).contains(myself1);
     assertThat(cache.getByToken("token-B")).contains(myself2);
-  }
-
-  @Test
-  void ttlConfigIsCachedFor60sAndRefreshedAfter() {
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("60"));
-
-    // First read → fetches from consul
-    cache.isCacheEnabled();
-    verify(configService, times(1)).get("cache.usermyself-ttl");
-
-    // Second read within 60s → served from local cache, no consul call
-    currentTime.set(TimeUnit.SECONDS.toNanos(30));
-    cache.isCacheEnabled();
-    verify(configService, times(1)).get("cache.usermyself-ttl");
-
-    // After 61s → config cache expired, re-fetches from consul
-    currentTime.set(TimeUnit.SECONDS.toNanos(61));
-    when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.of("0"));
-    boolean enabled = cache.isCacheEnabled();
-    verify(configService, times(2)).get("cache.usermyself-ttl");
-    assertThat(enabled).isFalse();
   }
 }

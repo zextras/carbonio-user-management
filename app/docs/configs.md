@@ -46,8 +46,8 @@ Overridable by Consul KV
 
 | Key | Default | If not set | Description |
 | --- | ------- | ---------- | ----------- |
-| `carbonio-user-management/cache/userinfo-ttl` | `900` |  | Time to live of the cached user information, in seconds; 0 or a negative value disables the cache |
-| `carbonio-user-management/cache/usermyself-ttl` | `900` |  | Max time to live of the cached current-user information, in seconds, capped by the remaining validity of the token; 0 or a negative value disables the cache |
+| `carbonio-user-management/cache/max-entries` | `100000` |  | Maximum number of entries of each cache; read once at startup, a change needs a restart |
+| `carbonio-user-management/cache/ttl` | `900` |  | Time to live, in seconds, of every cached value (users, COS, domains, servers, global config); a current-user entry never outlives its token; 0 or a negative value disables all caches |
 | `carbonio-user-management/ldap-password` | *(not set)* | The service does not start | LDAP bind password, written by carbonio-user-management-setup |
 | `carbonio-user-management/ldap-username` | *(not set)* | The service does not start | LDAP bind DN, written by carbonio-user-management-setup |
 | `carbonio-user-management/ldap/base-dn` | *(not set)* | Searches from the root DSE | Base DN of the LDAP searches |

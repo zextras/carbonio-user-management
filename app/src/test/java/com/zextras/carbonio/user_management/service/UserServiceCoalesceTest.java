@@ -5,6 +5,7 @@
 package com.zextras.carbonio.user_management.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,8 @@ import static org.mockito.Mockito.when;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.record.UserInfo;
+import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -35,6 +38,7 @@ class UserServiceCoalesceTest {
   @BeforeEach
   void setUp() {
     directory = mock(UserDirectory.class);
+    when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
     userInfoCache = mock(UserInfoCache.class);
     userMyselfCache = mock(UserMyselfCache.class);
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
@@ -63,7 +67,7 @@ class UserServiceCoalesceTest {
               apiCallCount.incrementAndGet();
               apiStarted.countDown();
               apiProceed.await(10, TimeUnit.SECONDS);
-              return Optional.of(response);
+              return Optional.of(new UserEntry(response, List.of()));
             });
 
     // Launch first call
@@ -106,8 +110,8 @@ class UserServiceCoalesceTest {
     UserInfo response2 = userInfo("user-2", "u2@x.com");
 
     AtomicInteger callCount = new AtomicInteger(0);
-    when(directory.byId("user-1")).thenReturn(Optional.of(response1));
-    when(directory.byId("user-2")).thenReturn(Optional.of(response2));
+    when(directory.byId("user-1")).thenReturn(Optional.of(new UserEntry(response1, List.of())));
+    when(directory.byId("user-2")).thenReturn(Optional.of(new UserEntry(response2, List.of())));
 
     // Launch both calls in parallel
     CompletableFuture<Optional<UserInfo>> call1 =

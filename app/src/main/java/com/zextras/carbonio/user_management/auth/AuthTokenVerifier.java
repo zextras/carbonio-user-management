@@ -2,6 +2,7 @@ package com.zextras.carbonio.user_management.auth;
 
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
+import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -27,17 +28,23 @@ public class AuthTokenVerifier {
   private static final Logger logger = LoggerFactory.getLogger(AuthTokenVerifier.class);
   private static final String HMAC_ALGORITHM = "HmacSHA1";
 
+  private final CachedDirectory cachedDirectory;
   private final LdapDirectory directory;
   private final Clock clock;
 
   @Inject
-  public AuthTokenVerifier(LdapDirectory directory, Clock clock) {
+  public AuthTokenVerifier(
+      CachedDirectory cachedDirectory, LdapDirectory directory, Clock clock) {
+    this.cachedDirectory = cachedDirectory;
     this.directory = directory;
     this.clock = clock;
   }
 
   public Optional<VerifiedToken> verify(String encoded, List<String> accountAttributes) {
-    Entry config = directory.config();
+    Entry config = cachedDirectory.config();
+    if (!knowsKeyVersion(encoded, config)) {
+      config = cachedDirectory.reloadConfig();
+    }
     Optional<AuthTokenClaims> claims = verifySignature(encoded, config);
     if (claims.isEmpty()) {
       return Optional.empty();
@@ -69,6 +76,24 @@ public class AuthTokenVerifier {
       return Optional.empty();
     }
     return Optional.of(new VerifiedToken(account.get(), token.expiresAt(), token.anyAdmin()));
+  }
+
+  private static boolean knowsKeyVersion(String encoded, Entry config) {
+    int first = encoded.indexOf('_');
+    if (first < 0) {
+      return true;
+    }
+    String version = encoded.substring(0, first);
+    return !isNumeric(version) || keys(config).containsKey(version);
+  }
+
+  private static boolean isNumeric(String version) {
+    try {
+      Long.parseLong(version);
+      return true;
+    } catch (NumberFormatException e) {
+      return false;
+    }
   }
 
   Optional<AuthTokenClaims> verifySignature(String encoded, Entry config) {

@@ -6,6 +6,10 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
+import com.github.benmanes.caffeine.cache.Ticker;
+import com.zextras.carbonio.user_management.cache.TestCacheSettings;
+import com.zextras.carbonio.user_management.ldap.CachedDirectory;
+import com.zextras.carbonio.user_management.ldap.CountingLdap;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -31,6 +35,7 @@ class AuthTokenVerifierTest {
 
   private InMemoryDirectoryServer server;
   private AuthTokenVerifier verifier;
+  private CountingLdap counting;
 
   private Optional<AuthTokenVerifier.VerifiedToken> verify(String token) {
     return verifier.verify(token, LdapDirectory.ACCOUNT_INFO_ATTRIBUTES);
@@ -57,9 +62,14 @@ class AuthTokenVerifierTest {
         "zimbraMailDeliveryAddress: user@example.com",
         "zimbraAuthTokens: 12345|" + (NOW + 3_600_000) + "|carbonio",
         "zimbraAuthTokenValidityValue: 2");
-    LdapDirectory directory = new LdapDirectory(server.getConnectionPool(1), BASE);
+    counting = new CountingLdap(server.getConnectionPool(1));
+    LdapDirectory directory = new LdapDirectory(counting.ldap(), BASE);
+    Ticker ticker = Ticker.systemTicker();
+    CachedDirectory cached =
+        new CachedDirectory(directory, TestCacheSettings.of(900, ticker), ticker);
     verifier =
-        new AuthTokenVerifier(directory, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
+        new AuthTokenVerifier(
+            cached, directory, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
   }
 
   @AfterEach
@@ -164,6 +174,48 @@ class AuthTokenVerifierTest {
 
     assertThat(verify(token("1", OTHER_KEY_HEX, claims()))).isPresent();
     assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
+  }
+
+  @Test
+  void readsTheGlobalConfigOnceForKnownKeyVersions() {
+    verify(token("0", KEY_HEX, claims()));
+    verify(token("0", KEY_HEX, claims()));
+
+    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
+  }
+
+  @Test
+  void reloadsTheConfigOnceWhenTheKeyVersionIsUnknownThenSucceeds() throws Exception {
+    verify(token("0", KEY_HEX, claims()));
+    counting.reset();
+    server.modify(
+        "cn=config,cn=zimbra",
+        new Modification(
+            ModificationType.ADD, "zimbraAuthTokenKey", "1:1700000000000:" + OTHER_KEY_HEX));
+
+    assertThat(verify(token("1", OTHER_KEY_HEX, claims()))).isPresent();
+    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
+
+    assertThat(verify(token("1", OTHER_KEY_HEX, claims()))).isPresent();
+    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
+  }
+
+  @Test
+  void rejectsAKeyVersionStillUnknownAfterOneReload() {
+    verify(token("0", KEY_HEX, claims()));
+    counting.reset();
+
+    assertThat(verify(token("7", OTHER_KEY_HEX, claims()))).isEmpty();
+    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
+  }
+
+  @Test
+  void doesNotReloadForANonNumericKeyVersion() {
+    verify(token("0", KEY_HEX, claims()));
+    counting.reset();
+
+    assertThat(verify("x_" + "a".repeat(40) + "_00")).isEmpty();
+    assertThat(counting.reads("cn=config,cn=zimbra")).isZero();
   }
 
   private static Map<String, String> claims() {
