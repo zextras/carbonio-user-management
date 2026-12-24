@@ -59,11 +59,6 @@ public final class TtlCache<K, V> {
     return cache.getIfPresent(key);
   }
 
-  public void invalidate(K key) {
-    flight.forget(key);
-    cache.invalidate(key);
-  }
-
   public void put(K key, V value) {
     if (settings.enabled()) {
       flight.forget(key);

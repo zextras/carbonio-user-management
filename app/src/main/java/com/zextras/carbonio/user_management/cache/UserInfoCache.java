@@ -29,9 +29,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>The index ({@code addressToUserId}) maps the lowercased primary email, every {@code
  * zimbraMailAlias} and every {@code zimbraOldMailAddress} of the entry to its userId. Caffeine's
- * {@code removalListener} drops the index keys of an expired, evicted, replaced or invalidated
- * entry, but only those that still point to that userId and that the cache does not hold in a newer
- * value of the same user.
+ * {@code removalListener} drops the index keys of an expired, evicted or replaced entry, but only
+ * those that still point to that userId and that the cache does not hold in a newer value of the
+ * same user.
  */
 @Singleton
 public class UserInfoCache {
@@ -103,17 +103,8 @@ public class UserInfoCache {
     addresses.forEach(address -> addressToUserId.put(address, userInfo.userId()));
   }
 
-  public void invalidate(String userId) {
-    cache.invalidate(userId);
-  }
-
   public boolean isCacheEnabled() {
     return settings.enabled();
-  }
-
-  void clearAll() {
-    cache.invalidateAll();
-    addressToUserId.clear();
   }
 
   private static String lower(String address) {

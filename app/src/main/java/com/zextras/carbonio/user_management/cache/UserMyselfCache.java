@@ -77,10 +77,6 @@ public class UserMyselfCache {
     return Optional.ofNullable(cache.getIfPresent(token));
   }
 
-  public Optional<String> resolveUserId(String token) {
-    return Optional.ofNullable(tokenToUserId.get(token));
-  }
-
   public void put(String token, String userId, UserMyself myself, long expiresAt) {
     put(token, userId, myself, expiresAt, false);
   }
@@ -121,13 +117,6 @@ public class UserMyselfCache {
 
   public void invalidateByToken(String token) {
     cache.invalidate(token);
-  }
-
-  void clearAll() {
-    cache.invalidateAll();
-    tokenToUserId.clear();
-    userIdToToken.clear();
-    calendarResourceTokens.clear();
   }
 
   public boolean isCacheEnabled() {
