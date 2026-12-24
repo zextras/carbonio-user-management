@@ -9,8 +9,14 @@ import com.unboundid.ldap.sdk.SingleServerSet;
 import com.unboundid.util.ssl.JVMDefaultTrustManager;
 import com.unboundid.util.ssl.SSLUtil;
 import java.security.GeneralSecurityException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLContext;
 
@@ -26,6 +32,11 @@ public final class LdapServers {
   }
 
   public static ServerSet from(String urls, LDAPConnectionOptions options) {
+    return from(urls, options, LdapServers::resolve);
+  }
+
+  static ServerSet from(
+      String urls, LDAPConnectionOptions options, Function<String, InetAddress[]> resolver) {
     if (urls == null || urls.isBlank()) {
       throw new IllegalArgumentException("No LDAP URL configured");
     }
@@ -38,13 +49,37 @@ public final class LdapServers {
     }
 
     SocketFactory socketFactory = socketFactory(scheme);
-    String[] hosts = parsed.stream().map(LDAPURL::getHost).toArray(String[]::new);
-    int[] ports = parsed.stream().mapToInt(LDAPURL::getPort).toArray();
-
-    if (hosts.length == 1) {
-      return new SingleServerSet(hosts[0], ports[0], socketFactory, options);
+    // replicates carbonio-mailbox LdapServerPool.createServerSet
+    Set<Map.Entry<String, Integer>> servers = new LinkedHashSet<>();
+    for (LDAPURL url : parsed) {
+      Set<String> addresses = new LinkedHashSet<>();
+      for (InetAddress address : resolver.apply(url.getHost())) {
+        addresses.add(address.getHostAddress());
+      }
+      if (addresses.size() > 1) {
+        addresses.forEach(address -> servers.add(Map.entry(address, url.getPort())));
+      } else {
+        servers.add(Map.entry(url.getHost(), url.getPort()));
+      }
     }
-    return new FailoverServerSet(hosts, ports, socketFactory, options);
+
+    if (servers.size() == 1) {
+      Map.Entry<String, Integer> server = servers.iterator().next();
+      return new SingleServerSet(server.getKey(), server.getValue(), socketFactory, options);
+    }
+    String[] hosts = servers.stream().map(Map.Entry::getKey).toArray(String[]::new);
+    int[] ports = servers.stream().mapToInt(Map.Entry::getValue).toArray();
+    FailoverServerSet failover = new FailoverServerSet(hosts, ports, socketFactory, options);
+    failover.setReOrderOnFailover(true);
+    return failover;
+  }
+
+  private static InetAddress[] resolve(String host) {
+    try {
+      return InetAddress.getAllByName(host);
+    } catch (UnknownHostException e) {
+      return new InetAddress[0];
+    }
   }
 
   private static LDAPURL parse(String url) {

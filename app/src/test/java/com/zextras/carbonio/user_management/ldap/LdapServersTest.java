@@ -7,6 +7,9 @@ import com.unboundid.ldap.sdk.FailoverServerSet;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.ServerSet;
 import com.unboundid.ldap.sdk.SingleServerSet;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.function.Function;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocketFactory;
 import org.junit.jupiter.api.Test;
@@ -90,5 +93,97 @@ class LdapServersTest {
     options.setResponseTimeoutMillis(1234);
     SingleServerSet set = (SingleServerSet) LdapServers.from("ldap://a.example.com", options);
     assertThat(set.getConnectionOptions().getResponseTimeoutMillis()).isEqualTo(1234);
+  }
+
+  private static InetAddress[] addresses(String... ips) {
+    try {
+      InetAddress[] result = new InetAddress[ips.length];
+      for (int i = 0; i < ips.length; i++) {
+        result[i] = InetAddress.getByName(ips[i]);
+      }
+      return result;
+    } catch (UnknownHostException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static ServerSet from(String urls, Function<String, InetAddress[]> resolver) {
+    return LdapServers.from(urls, new LDAPConnectionOptions(), resolver);
+  }
+
+  @Test
+  void aHostWithOneAddressKeepsItsName() {
+    ServerSet set = from("ldap://ldap.example.com", host -> addresses("10.0.0.1"));
+
+    assertThat(set).isInstanceOf(SingleServerSet.class);
+    assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
+  }
+
+  @Test
+  void anUnresolvableHostKeepsItsName() {
+    ServerSet set = from("ldap://ldap.example.com", host -> new InetAddress[0]);
+
+    assertThat(set).isInstanceOf(SingleServerSet.class);
+    assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
+  }
+
+  @Test
+  void aHostWithRepeatedSingleAddressKeepsItsName() {
+    ServerSet set =
+        from("ldap://ldap.example.com", host -> addresses("10.0.0.1", "10.0.0.1"));
+
+    assertThat(set).isInstanceOf(SingleServerSet.class);
+    assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
+  }
+
+  @Test
+  void aHostWithTwoAddressesFailsOverBetweenThemInDnsOrder() {
+    ServerSet set =
+        from(
+            "ldap://ldap.example.com:1389",
+            host -> addresses("10.0.0.2", "10.0.0.1", "10.0.0.2"));
+
+    assertThat(set).isInstanceOf(FailoverServerSet.class);
+    ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
+    assertThat(servers).hasSize(2);
+    assertThat(((SingleServerSet) servers[0]).getAddress()).isEqualTo("10.0.0.2");
+    assertThat(((SingleServerSet) servers[1]).getAddress()).isEqualTo("10.0.0.1");
+    assertThat(((SingleServerSet) servers[1]).getPort()).isEqualTo(1389);
+  }
+
+  @Test
+  void severalUrlsFailOverWithReorderEnabled() {
+    ServerSet set =
+        from(
+            "ldap://a.example.com ldap://b.example.com",
+            host -> addresses(host.startsWith("a") ? "10.0.0.1" : "10.0.0.2"));
+
+    FailoverServerSet failover = (FailoverServerSet) set;
+    assertThat(failover.reOrderOnFailover()).isTrue();
+    assertThat(failover.getServerSets()).hasSize(2);
+    assertThat(((SingleServerSet) failover.getServerSets()[0]).getAddress())
+        .isEqualTo("a.example.com");
+  }
+
+  @Test
+  void sameServerListedTwiceIsOneServer() {
+    ServerSet set =
+        from("ldap://a.example.com ldap://a.example.com", host -> addresses("10.0.0.1"));
+
+    assertThat(set).isInstanceOf(SingleServerSet.class);
+  }
+
+  @Test
+  void severalUrlsExpandMultiAddressHostsOnly() {
+    ServerSet set =
+        from(
+            "ldap://a.example.com ldap://b.example.com",
+            host -> host.startsWith("a") ? addresses("10.0.0.1", "10.0.0.3") : addresses("10.0.0.2"));
+
+    ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
+    assertThat(servers).hasSize(3);
+    assertThat(((SingleServerSet) servers[0]).getAddress()).isEqualTo("10.0.0.1");
+    assertThat(((SingleServerSet) servers[1]).getAddress()).isEqualTo("10.0.0.3");
+    assertThat(((SingleServerSet) servers[2]).getAddress()).isEqualTo("b.example.com");
   }
 }
