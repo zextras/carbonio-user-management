@@ -38,7 +38,7 @@ class RedisRestIT extends BaseIT {
     if (!matcher.find()) {
       throw new IllegalStateException("No tid in the auth token");
     }
-    return "account|" + testUserId + "|zimbraAuthTokens|" + matcher.group(1);
+    return "ACCOUNT|" + testUserId + "|zimbraAuthTokens|" + matcher.group(1);
   }
 
   private static void register(String token) {

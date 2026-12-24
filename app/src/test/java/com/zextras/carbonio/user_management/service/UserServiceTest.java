@@ -635,6 +635,23 @@ class UserServiceTest {
     }
 
     @Test
+    void aResultCachedByAConcurrentLeaderIsRevalidatedBeforeItIsServed() {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              token -> true);
+      when(userMyselfCache.getByToken("t"))
+          .thenReturn(Optional.empty(), Optional.of(myself()));
+
+      assertThat(service.getUserMyself("t")).isEmpty();
+
+      verify(userMyselfCache).invalidateByToken("t");
+    }
+
+    @Test
     void aNonRevokedCachedResultIsServed() {
       UserService service =
           new UserService(

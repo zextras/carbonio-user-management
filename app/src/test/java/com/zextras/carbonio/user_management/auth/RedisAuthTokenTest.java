@@ -87,6 +87,7 @@ class RedisAuthTokenTest {
     registry =
         new ConfiguredTokenRegistry(
             cachedDirectory,
+            LdapSettings.defaults(),
             backend -> {
               CountingPool pool = new CountingPool(backend);
               pools.add(pool);
@@ -132,13 +133,13 @@ class RedisAuthTokenTest {
 
   private static void register(String tokenId) {
     try (Jedis jedis = RedisTestServer.connect()) {
-      jedis.psetex(RedisTokenRegistry.key(ACCOUNT_ID, Integer.parseInt(tokenId)), 600_000, "v");
+      jedis.psetex(RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId)), 600_000, "v");
     }
   }
 
   private static void unregister(String tokenId) {
     try (Jedis jedis = RedisTestServer.connect()) {
-      jedis.del(RedisTokenRegistry.key(ACCOUNT_ID, Integer.parseInt(tokenId)));
+      jedis.del(RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId)));
     }
   }
 
@@ -287,7 +288,9 @@ class RedisAuthTokenTest {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(600));
+    cachedDirectory.reloadSessionAccount(ACCOUNT_ID);
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(301));
     counting.reset();
     masterCounting.reset();
 
@@ -338,7 +341,7 @@ class RedisAuthTokenTest {
 
   @Test
   void theStartupCheckRefusesAnUnknownSchemeNamingTheAttributeAndTheValue() throws Exception {
-    EphemeralBackendCheck check = new EphemeralBackendCheck(registry);
+    EphemeralBackendCheck check = new EphemeralBackendCheck(cachedDirectory, registry);
     check.verify();
     backend("redis://" + "127.0.0.1:" + RedisTestServer.closedPort());
     nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
@@ -359,7 +362,7 @@ class RedisAuthTokenTest {
   void theStartupCheckRefusesAMalformedRedisUrl() throws Exception {
     backend("redis://host:notaport");
 
-    assertThatThrownBy(() -> new EphemeralBackendCheck(registry).verify())
+    assertThatThrownBy(() -> new EphemeralBackendCheck(cachedDirectory, registry).verify())
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("zimbraEphemeralBackendURL")
         .hasMessageContaining("redis://host:notaport");
@@ -454,5 +457,128 @@ class RedisAuthTokenTest {
     assertThat(total).isPositive();
     assertThat(pools.size()).isGreaterThan(5);
     assertThat(pools).allSatisfy(pool -> assertThat(pool.closes).hasValue(1));
+  }
+
+  private static void setKey(String key) {
+    try (Jedis jedis = RedisTestServer.connect()) {
+      jedis.psetex(key, 600_000, "v");
+    }
+  }
+
+  @Test
+  void aCalendarResourceIsRegisteredUnderTheCalresourcePrefix() throws Exception {
+    backend(redisUrl());
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.ADD, "objectClass", "zimbraCalendarResource"));
+    setKey("ACCOUNT|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
+
+    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
+
+    setKey("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
+
+    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID))).isFalse();
+  }
+
+  @Test
+  void anAccountIsRegisteredUnderTheUpperCaseAccountPrefixOnly() throws Exception {
+    backend(redisUrl());
+    setKey("account|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
+    setKey("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
+
+    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
+
+    setKey("ACCOUNT|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
+
+    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
+  }
+
+  @Test
+  void aStaleConfigEntryNeverSwapsTheStoreBackwards() throws Exception {
+    org.assertj.core.api.Assertions.assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID)))
+        .isPresent();
+    com.unboundid.ldap.sdk.Entry ldapEntry = cachedDirectory.config();
+    backend(redisUrl());
+    com.unboundid.ldap.sdk.Entry redisEntry = cachedDirectory.config();
+    var account = cachedDirectory.accountById(ACCOUNT_ID).orElseThrow();
+    var claims = new AuthTokenClaims(ACCOUNT_ID, NOW + 60_000, "zimbra", 5, false);
+    assertThat(registry.authorize(redisEntry, account, claims)).isEmpty();
+    assertThat(pools).hasSize(1);
+
+    assertThat(registry.authorize(ldapEntry, account, claims)).isEmpty();
+    assertThat(
+            registry.authorize(
+                ldapEntry,
+                account,
+                new AuthTokenClaims(ACCOUNT_ID, NOW + 60_000, "zimbra", 12345, false)))
+        .isEmpty();
+
+    assertThat(pools).hasSize(1);
+    assertThat(pools.get(0).closes).hasValue(0);
+  }
+
+  @Test
+  void theStartupCheckWarnsOnceWhenTheUrlIsNotVisibleAndKeepsRunningOnLdap() {
+    try (LogCapture log = new LogCapture()) {
+      new EphemeralBackendCheck(cachedDirectory, registry).verify();
+
+      assertThat(log.lines())
+          .filteredOn(line -> line.startsWith("WARN"))
+          .singleElement()
+          .asString()
+          .contains("zimbraEphemeralBackendURL")
+          .contains("not visible")
+          .contains("ldap");
+    }
+    assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
+  }
+
+  @Test
+  void theStartupCheckDoesNotWarnWhenTheUrlIsPresent() throws Exception {
+    backend("ldap://default");
+    try (LogCapture log = new LogCapture()) {
+      new EphemeralBackendCheck(cachedDirectory, registry).verify();
+
+      assertThat(log.lines()).noneMatch(line -> line.startsWith("WARN"));
+    }
+  }
+
+  @Test
+  void theStartupCheckLogsTheRealReasonAndNotThe424Message() throws Exception {
+    backend("ssdb://cache:8888");
+    try (LogCapture log = new LogCapture()) {
+      assertThatThrownBy(() -> new EphemeralBackendCheck(cachedDirectory, registry).verify())
+          .isInstanceOf(IllegalStateException.class);
+
+      assertThat(log.lines())
+          .filteredOn(line -> line.startsWith("ERROR"))
+          .singleElement()
+          .asString()
+          .contains("ssdb://cache:8888")
+          .contains("refusing to start")
+          .doesNotContain("424");
+    }
+  }
+
+  @Test
+  void ldapModeReadsTheGlobalConfigOnceForAVerificationEvenWithCachesOff() throws Exception {
+    Ticker ticker = nanos::get;
+    CachedDirectory uncached =
+        new CachedDirectory(
+            new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE),
+            TestCacheSettings.of(0, ticker),
+            ticker,
+            LdapSettings.defaults());
+    AuthTokenVerifier uncachedVerifier =
+        new AuthTokenVerifier(
+            uncached,
+            Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC),
+            new ConfiguredTokenRegistry(uncached, LdapSettings.defaults()));
+    counting.reset();
+
+    assertThat(uncachedVerifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
+
+    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
   }
 }

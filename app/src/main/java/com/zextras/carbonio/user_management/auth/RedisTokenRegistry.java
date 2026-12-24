@@ -7,13 +7,18 @@ package com.zextras.carbonio.user_management.auth;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.REDIS_CONNECT_TIMEOUT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.REDIS_SOCKET_TIMEOUT_MILLIS;
 
+import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
+import com.zextras.carbonio.user_management.ldap.CompactAccount;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import redis.clients.jedis.DefaultJedisClientConfig;
@@ -28,11 +33,18 @@ import redis.clients.jedis.util.Pool;
 public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
 
   private static final Logger logger = LoggerFactory.getLogger(RedisTokenRegistry.class);
+  private static final long NEVER = Long.MIN_VALUE;
+  private static final long WARN_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(30);
+  private static final long QUIET_PERIOD_NANOS = TimeUnit.SECONDS.toNanos(30);
 
   private final String address;
   private final Pool<Jedis> pool;
   private final AtomicInteger users = new AtomicInteger(1);
   private final AtomicBoolean failing = new AtomicBoolean();
+  private final AtomicLong lastFailure = new AtomicLong();
+  private final AtomicLong lastWarning = new AtomicLong(NEVER);
+  private final AtomicLong suppressed = new AtomicLong();
+  private final LongSupplier clock;
   private final AtomicBoolean closed = new AtomicBoolean();
 
   RedisTokenRegistry(Redis backend) {
@@ -40,8 +52,13 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   }
 
   RedisTokenRegistry(Redis backend, Pool<Jedis> pool) {
+    this(backend, pool, System::nanoTime);
+  }
+
+  RedisTokenRegistry(Redis backend, Pool<Jedis> pool, LongSupplier clock) {
     this.address = backend.host() + ":" + backend.port();
     this.pool = pool;
+    this.clock = clock;
   }
 
   static JedisPool newPool(Redis backend) {
@@ -65,13 +82,14 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
         .build();
   }
 
-  static String key(String accountId, int tokenId) {
-    return "account|" + accountId + "|zimbraAuthTokens|" + tokenId;
+  static String key(boolean calendarResource, String accountId, int tokenId) {
+    return (calendarResource ? "CALRESOURCE|" : "ACCOUNT|") + accountId + "|zimbraAuthTokens|" + tokenId;
   }
 
   @Override
-  public Optional<SessionAccount> authorize(SessionAccount account, AuthTokenClaims token) {
-    if (isRegistered(token)) {
+  public Optional<SessionAccount> authorize(
+      Entry config, SessionAccount account, AuthTokenClaims token) {
+    if (isRegistered(account.account(), token)) {
       return Optional.of(account);
     }
     logger.debug("Auth token not registered in Redis for account {}", token.accountId());
@@ -84,12 +102,12 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   }
 
   @Override
-  public boolean isRegistered(AuthTokenClaims token) {
+  public boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
     if (!acquire()) {
       throw new RetiredException();
     }
     try {
-      boolean registered = exists(key(token.accountId(), token.tokenId()));
+      boolean registered = exists(key(account.calendarResource(), token.accountId(), token.tokenId()));
       recovered();
       return registered;
     } finally {
@@ -131,25 +149,34 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   }
 
   private TokenStoreUnavailableException failed(JedisException e) {
-    Throwable root = e;
-    while (root.getCause() != null) {
-      root = root.getCause();
-    }
-    if (failing.compareAndSet(false, true)) {
+    long now = clock.getAsLong();
+    lastFailure.set(now);
+    failing.set(true);
+    long warned = lastWarning.get();
+    if ((warned == NEVER || now - warned >= WARN_INTERVAL_NANOS)
+        && lastWarning.compareAndSet(warned, now)) {
+      Throwable root = e;
+      while (root.getCause() != null) {
+        root = root.getCause();
+      }
       logger.warn(
           "Redis token store {} is unavailable ({}: {}); /myself answers 424 until it recovers,"
-              + " further failures are logged at DEBUG",
+              + " {} earlier failures not logged, at most one warning every 30 s",
           address,
           root.getClass().getSimpleName(),
-          root.getMessage());
+          root.getMessage(),
+          suppressed.getAndSet(0));
     } else {
+      suppressed.incrementAndGet();
       logger.debug("Redis token store {} still unavailable", address, e);
     }
     return new TokenStoreUnavailableException("Redis token store unavailable", e);
   }
 
   private void recovered() {
-    if (failing.compareAndSet(true, false)) {
+    if (failing.get()
+        && clock.getAsLong() - lastFailure.get() >= QUIET_PERIOD_NANOS
+        && failing.compareAndSet(true, false)) {
       logger.info("Redis token store {} is available again", address);
     }
   }

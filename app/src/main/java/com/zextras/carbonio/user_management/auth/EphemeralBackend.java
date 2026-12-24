@@ -31,7 +31,7 @@ sealed interface EphemeralBackend {
 
   record Invalid(String reason) implements EphemeralBackend {}
 
-  static EphemeralBackend from(Entry config) {
+  static EphemeralBackend from(Entry config, long maxWaitCapMillis) {
     String url = config.getAttributeValue(ZimbraAttributes.EPHEMERAL_BACKEND_URL);
     if (url == null) {
       return new Ldap();
@@ -40,7 +40,7 @@ sealed interface EphemeralBackend {
     String scheme = colon < 0 ? url : url.substring(0, colon);
     return switch (scheme) {
       case "ldap" -> new Ldap();
-      case "redis" -> redis(url, config);
+      case "redis" -> redis(url, config, maxWaitCapMillis);
       default ->
           new Invalid(
               ZimbraAttributes.EPHEMERAL_BACKEND_URL
@@ -50,7 +50,7 @@ sealed interface EphemeralBackend {
     };
   }
 
-  private static EphemeralBackend redis(String url, Entry config) {
+  private static EphemeralBackend redis(String url, Entry config, long maxWaitCapMillis) {
     String host;
     int port;
     try {
@@ -70,7 +70,8 @@ sealed interface EphemeralBackend {
         host,
         port,
         poolSize(config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_SIZE)),
-        maxWaitMillis(config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT)));
+        maxWaitMillis(
+            config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT), maxWaitCapMillis));
   }
 
   private static Invalid malformed(String url) {
@@ -103,20 +104,31 @@ sealed interface EphemeralBackend {
     return DEFAULT_REDIS_POOL_SIZE;
   }
 
-  static long maxWaitMillis(String raw) {
-    if (raw != null) {
-      long millis = durationMillis(raw);
-      if (millis > 0) {
-        return millis;
-      }
-      if (millis < 0) {
-        logger.warn(
-            "{} is not a valid duration, using the default wait of {} ms",
-            ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT,
-            DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS);
-      }
+  static long maxWaitMillis(String raw, long capMillis) {
+    long fallback = Math.min(DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS, capMillis);
+    if (raw == null) {
+      return fallback;
     }
-    return DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS;
+    long millis = durationMillis(raw);
+    if (millis < 0) {
+      logger.warn(
+          "{} is not a valid duration, using the default wait of {} ms",
+          ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT,
+          fallback);
+      return fallback;
+    }
+    if (millis == 0) {
+      return fallback;
+    }
+    if (millis > capMillis) {
+      logger.warn(
+          "{} is {} ms, capped to {} ms like the LDAP pool wait",
+          ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT,
+          millis,
+          capMillis);
+      return capMillis;
+    }
+    return millis;
   }
 
   // Same grammar as mailbox DateUtil.getTimeInterval: no unit means seconds; -1 when invalid.

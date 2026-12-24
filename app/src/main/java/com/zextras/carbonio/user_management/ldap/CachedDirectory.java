@@ -87,6 +87,12 @@ public class CachedDirectory {
     return readConfig(Long.MIN_VALUE, false);
   }
 
+  public boolean isStaleConfig(Entry entry) {
+    synchronized (configLock) {
+      return configLoaded != null && configLoaded != entry;
+    }
+  }
+
   public Optional<Entry> cachedConfig() {
     return Optional.ofNullable(config.getIfPresent(CONFIG_KEY));
   }

@@ -7,6 +7,7 @@ package com.zextras.carbonio.user_management.ldap;
 import com.unboundid.ldap.sdk.Attribute;
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
+import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraObjectClasses;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,6 +24,7 @@ public record CompactAccount(
     String locale,
     boolean externalVirtual,
     boolean globalAdmin,
+    boolean calendarResource,
     String[] settingNames,
     String[] settingValues,
     String[] addresses,
@@ -57,6 +59,7 @@ public record CompactAccount(
         intern(entry.getAttributeValue(ZimbraAttributes.LOCALE)),
         isTrue(entry, ZimbraAttributes.IS_EXTERNAL_VIRTUAL_ACCOUNT),
         isTrue(entry, ZimbraAttributes.IS_ADMIN_ACCOUNT),
+        entry.hasObjectClass(ZimbraObjectClasses.CALENDAR_RESOURCE),
         names.isEmpty() ? NONE : names.toArray(String[]::new),
         values.isEmpty() ? NONE : values.toArray(String[]::new),
         addresses.isEmpty() ? NONE : addresses.toArray(String[]::new),

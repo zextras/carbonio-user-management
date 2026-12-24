@@ -156,6 +156,7 @@ public final class UserManagementServiceConfig {
     public static final String DOMAIN = "zimbraDomain";
     public static final String COS = "zimbraCOS";
     public static final String SERVER = "zimbraServer";
+    public static final String CALENDAR_RESOURCE = "zimbraCalendarResource";
     public static final String DEFAULT_COS_NAME = "default";
     public static final String DEFAULT_EXTERNAL_COS_NAME = "defaultExternal";
   }

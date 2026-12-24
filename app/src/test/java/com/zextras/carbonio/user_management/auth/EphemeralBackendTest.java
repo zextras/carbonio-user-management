@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Test;
 
 class EphemeralBackendTest {
 
+  private static final long CAP = DEFAULT_LDAP_POOL_MAX_WAIT_MILLIS;
+
   private static Entry config(String url, String size, String timeout) {
     Entry entry = new Entry("cn=config,cn=zimbra");
     if (url != null) {
@@ -37,7 +39,7 @@ class EphemeralBackendTest {
   }
 
   private static EphemeralBackend from(String url) {
-    return EphemeralBackend.from(config(url, null, null));
+    return EphemeralBackend.from(config(url, null, null), CAP);
   }
 
   @Test
@@ -131,14 +133,14 @@ class EphemeralBackendTest {
 
   @Test
   void poolSizeAboveZeroIsUsed() {
-    assertThat(((Redis) EphemeralBackend.from(config("redis://h", "32", null))).poolSize())
+    assertThat(((Redis) EphemeralBackend.from(config("redis://h", "32", null), CAP)).poolSize())
         .isEqualTo(32);
   }
 
   @Test
   void poolSizeZeroAbsentOrUnusableGivesTheBoundedDefault() {
     for (String size : new String[] {null, "0", "-1", "abc", "", "99999999999"}) {
-      assertThat(((Redis) EphemeralBackend.from(config("redis://h", size, null))).poolSize())
+      assertThat(((Redis) EphemeralBackend.from(config("redis://h", size, null), CAP)).poolSize())
           .as(String.valueOf(size))
           .isEqualTo(DEFAULT_REDIS_POOL_SIZE);
     }
@@ -147,7 +149,7 @@ class EphemeralBackendTest {
   @Test
   void aNonNumericPoolSizeLogsOneWarningNamingTheAttribute() {
     try (LogCapture log = new LogCapture()) {
-      EphemeralBackend.from(config("redis://h", "abc", null));
+      EphemeralBackend.from(config("redis://h", "abc", null), CAP);
 
       assertThat(log.lines())
           .filteredOn(line -> line.startsWith("WARN"))
@@ -171,7 +173,7 @@ class EphemeralBackendTest {
     expected.forEach(
         (raw, millis) ->
             assertThat(
-                    ((Redis) EphemeralBackend.from(config("redis://h", null, raw))).maxWaitMillis())
+                    ((Redis) EphemeralBackend.from(config("redis://h", null, raw), Long.MAX_VALUE)).maxWaitMillis())
                 .as(raw)
                 .isEqualTo(millis));
   }
@@ -194,7 +196,7 @@ class EphemeralBackendTest {
           "99999999999999999999",
           "9223372036854775807d"
         }) {
-      assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, raw))).maxWaitMillis())
+      assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, raw), CAP)).maxWaitMillis())
           .as(String.valueOf(raw))
           .isEqualTo(DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS);
     }
@@ -203,17 +205,46 @@ class EphemeralBackendTest {
   @Test
   void anInvalidTimeoutLogsOneWarningButZeroAndAbsentDoNot() {
     try (LogCapture log = new LogCapture()) {
-      EphemeralBackend.from(config("redis://h", null, "0"));
-      EphemeralBackend.from(config("redis://h", null, null));
+      EphemeralBackend.from(config("redis://h", null, "0"), CAP);
+      EphemeralBackend.from(config("redis://h", null, null), CAP);
       assertThat(log.lines()).noneMatch(line -> line.startsWith("WARN"));
 
-      EphemeralBackend.from(config("redis://h", null, "soon"));
+      EphemeralBackend.from(config("redis://h", null, "soon"), CAP);
       assertThat(log.lines())
           .filteredOn(line -> line.startsWith("WARN"))
           .singleElement()
           .asString()
           .contains("zimbraSSDBResourcePoolTimeout");
     }
+  }
+
+  @Test
+  void aTimeoutAboveTheLdapPoolWaitIsCappedWithOneWarning() {
+    try (LogCapture log = new LogCapture()) {
+      Redis redis = (Redis) EphemeralBackend.from(config("redis://h", null, "1h"), CAP);
+
+      assertThat(redis.maxWaitMillis()).isEqualTo(CAP);
+      assertThat(log.lines())
+          .filteredOn(line -> line.startsWith("WARN"))
+          .singleElement()
+          .asString()
+          .contains("zimbraSSDBResourcePoolTimeout")
+          .contains("capped");
+    }
+  }
+
+  @Test
+  void aTimeoutAtOrBelowTheCapIsUsedAsIs() {
+    assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, "2000ms"), CAP)).maxWaitMillis())
+        .isEqualTo(2000);
+    assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, "300ms"), CAP)).maxWaitMillis())
+        .isEqualTo(300);
+  }
+
+  @Test
+  void theDefaultWaitNeverExceedsAMuchSmallerLdapPoolWait() {
+    assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, null), 400)).maxWaitMillis())
+        .isEqualTo(400);
   }
 
   @Test

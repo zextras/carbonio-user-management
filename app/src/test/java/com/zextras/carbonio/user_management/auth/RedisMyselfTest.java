@@ -108,7 +108,7 @@ class RedisMyselfTest {
             TestCacheSettings.of(TTL_SECONDS, ticker),
             ticker,
             LdapSettings.defaults());
-    registry = new ConfiguredTokenRegistry(cached);
+    registry = new ConfiguredTokenRegistry(cached, LdapSettings.defaults());
     verifier = new AuthTokenVerifier(cached, clock, registry);
     cachedDirectory = cached;
     directory = new LdapUserDirectory(cached, new AccountResolver(cached), verifier, clock);
@@ -141,7 +141,7 @@ class RedisMyselfTest {
 
   private static void setRegistered(String tokenId, boolean registered) {
     try (Jedis jedis = RedisTestServer.connect()) {
-      String key = RedisTokenRegistry.key(ACCOUNT_ID, Integer.parseInt(tokenId));
+      String key = RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId));
       if (registered) {
         jedis.psetex(key, 600_000, "v");
       } else {

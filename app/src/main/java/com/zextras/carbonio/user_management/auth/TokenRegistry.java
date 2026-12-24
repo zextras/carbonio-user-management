@@ -4,18 +4,20 @@
 
 package com.zextras.carbonio.user_management.auth;
 
+import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
+import com.zextras.carbonio.user_management.ldap.CompactAccount;
 import java.util.Optional;
 
 public interface TokenRegistry {
 
-  Optional<SessionAccount> authorize(SessionAccount account, AuthTokenClaims token);
+  Optional<SessionAccount> authorize(Entry config, SessionAccount account, AuthTokenClaims token);
 
   default boolean revalidatesCachedResults() {
     return false;
   }
 
-  default boolean isRegistered(AuthTokenClaims token) {
+  default boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
     return true;
   }
 }

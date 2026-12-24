@@ -12,6 +12,8 @@ import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.auth.RedisTokenRegistry.RetiredException;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
+import com.zextras.carbonio.user_management.ldap.CompactAccount;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -29,25 +31,30 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
 
   private final CachedDirectory cachedDirectory;
   private final TokenRegistry ldap;
+  private final long maxWaitCapMillis;
   private final Function<Redis, RedisTokenRegistry> redisFactory;
   private final Object lock = new Object();
   private volatile Current current;
 
   @Inject
-  public ConfiguredTokenRegistry(CachedDirectory cachedDirectory) {
-    this(cachedDirectory, RedisTokenRegistry::new);
+  public ConfiguredTokenRegistry(CachedDirectory cachedDirectory, LdapSettings ldapSettings) {
+    this(cachedDirectory, ldapSettings, RedisTokenRegistry::new);
   }
 
   ConfiguredTokenRegistry(
-      CachedDirectory cachedDirectory, Function<Redis, RedisTokenRegistry> redisFactory) {
+      CachedDirectory cachedDirectory,
+      LdapSettings ldapSettings,
+      Function<Redis, RedisTokenRegistry> redisFactory) {
     this.cachedDirectory = cachedDirectory;
+    this.maxWaitCapMillis = ldapSettings.poolMaxWaitMillis();
     this.redisFactory = redisFactory;
     this.ldap = new LdapTokenRegistry(cachedDirectory);
   }
 
   @Override
-  public Optional<SessionAccount> authorize(SessionAccount account, AuthTokenClaims token) {
-    return run(this::refreshed, registry -> registry.authorize(account, token));
+  public Optional<SessionAccount> authorize(
+      Entry config, SessionAccount account, AuthTokenClaims token) {
+    return run(() -> forConfig(config).registry(), registry -> registry.authorize(config, account, token));
   }
 
   @Override
@@ -56,12 +63,18 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
   }
 
   @Override
-  public boolean isRegistered(AuthTokenClaims token) {
-    return run(this::lastKnown, registry -> registry.isRegistered(token));
+  public boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
+    return run(this::lastKnown, registry -> registry.isRegistered(account, token));
   }
 
-  EphemeralBackend backend() {
-    return forConfig(cachedDirectory.config()).backend();
+  EphemeralBackend start(Entry config) {
+    synchronized (lock) {
+      EphemeralBackend backend = EphemeralBackend.from(config, maxWaitCapMillis);
+      if (!(backend instanceof Invalid)) {
+        install(config, Raw.of(config), backend, current);
+      }
+      return backend;
+    }
   }
 
   @PreDestroy
@@ -72,10 +85,6 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
         current = null;
       }
     }
-  }
-
-  private TokenRegistry refreshed() {
-    return forConfig(cachedDirectory.config()).registry();
   }
 
   private <T> T run(Supplier<TokenRegistry> source, Function<TokenRegistry, T> operation) {
@@ -105,7 +114,7 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
     }
     synchronized (lock) {
       known = current;
-      if (known != null && known.config() == config) {
+      if (known != null && (known.config() == config || cachedDirectory.isStaleConfig(config))) {
         return known;
       }
       Raw raw = Raw.of(config);
@@ -113,18 +122,21 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
         current = new Current(config, raw, known.backend(), known.registry());
         return current;
       }
-      EphemeralBackend backend = EphemeralBackend.from(config);
-      if (known != null && known.backend().equals(backend)) {
-        current = new Current(config, raw, backend, known.registry());
-        return current;
-      }
-      Current next = new Current(config, raw, backend, build(backend, known == null));
-      current = next;
-      if (known != null) {
-        close(known.registry());
-      }
-      return next;
+      return install(config, raw, EphemeralBackend.from(config, maxWaitCapMillis), known);
     }
+  }
+
+  private Current install(Entry config, Raw raw, EphemeralBackend backend, Current known) {
+    if (known != null && known.backend().equals(backend)) {
+      current = new Current(config, raw, backend, known.registry());
+      return current;
+    }
+    Current next = new Current(config, raw, backend, build(backend, known == null));
+    current = next;
+    if (known != null) {
+      close(known.registry());
+    }
+    return next;
   }
 
   private TokenRegistry build(EphemeralBackend backend, boolean first) {
@@ -181,7 +193,8 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
     }
 
     @Override
-    public Optional<SessionAccount> authorize(SessionAccount account, AuthTokenClaims token) {
+    public Optional<SessionAccount> authorize(
+        Entry config, SessionAccount account, AuthTokenClaims token) {
       throw unavailable();
     }
 
@@ -191,7 +204,7 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
     }
 
     @Override
-    public boolean isRegistered(AuthTokenClaims token) {
+    public boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
       throw unavailable();
     }
 

@@ -4,6 +4,7 @@
 
 package com.zextras.carbonio.user_management.auth;
 
+import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
 import java.util.Optional;
@@ -21,7 +22,8 @@ public final class LdapTokenRegistry implements TokenRegistry {
   }
 
   @Override
-  public Optional<SessionAccount> authorize(SessionAccount account, AuthTokenClaims token) {
+  public Optional<SessionAccount> authorize(
+      Entry config, SessionAccount account, AuthTokenClaims token) {
     if (account.account().isRegistered(token.tokenId())) {
       return Optional.of(account);
     }

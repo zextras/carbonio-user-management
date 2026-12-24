@@ -48,8 +48,14 @@ public class AuthTokenVerifier implements TokenRevocation {
       return false;
     }
     Optional<AuthTokenClaims> claims = decode(encoded);
-    return claims.isEmpty()
-        || (claims.get().isZimbraUser() && !registry.isRegistered(claims.get()));
+    if (claims.isEmpty()) {
+      return true;
+    }
+    if (!claims.get().isZimbraUser()) {
+      return false;
+    }
+    Optional<SessionAccount> account = cachedDirectory.accountById(claims.get().accountId());
+    return account.isEmpty() || !registry.isRegistered(account.get().account(), claims.get());
   }
 
   public Optional<VerifiedToken> verify(String encoded) {
@@ -75,7 +81,7 @@ public class AuthTokenVerifier implements TokenRevocation {
       return Optional.empty();
     }
     if (token.isZimbraUser()) {
-      account = registry.authorize(account.get(), token);
+      account = registry.authorize(config, account.get(), token);
       if (account.isEmpty()) {
         return Optional.empty();
       }
