@@ -133,7 +133,8 @@ class RedisAuthTokenTest {
 
   private static void register(String tokenId) {
     try (Jedis jedis = RedisTestServer.connect()) {
-      jedis.psetex(RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId)), 600_000, "v");
+      jedis.psetex(
+          RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId)), 600_000, "v");
     }
   }
 

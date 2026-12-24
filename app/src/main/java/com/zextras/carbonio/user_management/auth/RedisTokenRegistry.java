@@ -14,8 +14,8 @@ import com.zextras.carbonio.user_management.ldap.CompactAccount;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -83,7 +83,10 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   }
 
   static String key(boolean calendarResource, String accountId, int tokenId) {
-    return (calendarResource ? "CALRESOURCE|" : "ACCOUNT|") + accountId + "|zimbraAuthTokens|" + tokenId;
+    return (calendarResource ? "CALRESOURCE|" : "ACCOUNT|")
+        + accountId
+        + "|zimbraAuthTokens|"
+        + tokenId;
   }
 
   @Override
@@ -107,7 +110,8 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
       throw new RetiredException();
     }
     try {
-      boolean registered = exists(key(account.calendarResource(), token.accountId(), token.tokenId()));
+      boolean registered =
+          exists(key(account.calendarResource(), token.accountId(), token.tokenId()));
       recovered();
       return registered;
     } finally {

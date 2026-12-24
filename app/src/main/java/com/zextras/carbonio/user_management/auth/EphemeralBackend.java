@@ -71,7 +71,8 @@ sealed interface EphemeralBackend {
         port,
         poolSize(config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_SIZE)),
         maxWaitMillis(
-            config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT), maxWaitCapMillis));
+            config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT),
+            maxWaitCapMillis));
   }
 
   private static Invalid malformed(String url) {

@@ -54,7 +54,8 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
   @Override
   public Optional<SessionAccount> authorize(
       Entry config, SessionAccount account, AuthTokenClaims token) {
-    return run(() -> forConfig(config).registry(), registry -> registry.authorize(config, account, token));
+    return run(
+        () -> forConfig(config).registry(), registry -> registry.authorize(config, account, token));
   }
 
   @Override

@@ -173,7 +173,8 @@ class EphemeralBackendTest {
     expected.forEach(
         (raw, millis) ->
             assertThat(
-                    ((Redis) EphemeralBackend.from(config("redis://h", null, raw), Long.MAX_VALUE)).maxWaitMillis())
+                    ((Redis) EphemeralBackend.from(config("redis://h", null, raw), Long.MAX_VALUE))
+                        .maxWaitMillis())
                 .as(raw)
                 .isEqualTo(millis));
   }
@@ -196,7 +197,8 @@ class EphemeralBackendTest {
           "99999999999999999999",
           "9223372036854775807d"
         }) {
-      assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, raw), CAP)).maxWaitMillis())
+      assertThat(
+              ((Redis) EphemeralBackend.from(config("redis://h", null, raw), CAP)).maxWaitMillis())
           .as(String.valueOf(raw))
           .isEqualTo(DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS);
     }
@@ -235,15 +237,20 @@ class EphemeralBackendTest {
 
   @Test
   void aTimeoutAtOrBelowTheCapIsUsedAsIs() {
-    assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, "2000ms"), CAP)).maxWaitMillis())
+    assertThat(
+            ((Redis) EphemeralBackend.from(config("redis://h", null, "2000ms"), CAP))
+                .maxWaitMillis())
         .isEqualTo(2000);
-    assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, "300ms"), CAP)).maxWaitMillis())
+    assertThat(
+            ((Redis) EphemeralBackend.from(config("redis://h", null, "300ms"), CAP))
+                .maxWaitMillis())
         .isEqualTo(300);
   }
 
   @Test
   void theDefaultWaitNeverExceedsAMuchSmallerLdapPoolWait() {
-    assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, null), 400)).maxWaitMillis())
+    assertThat(
+            ((Redis) EphemeralBackend.from(config("redis://h", null, null), 400)).maxWaitMillis())
         .isEqualTo(400);
   }
 
