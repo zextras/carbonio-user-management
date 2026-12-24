@@ -23,19 +23,18 @@ import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.ldap.LdapUserDirectory;
 import com.zextras.carbonio.user_management.service.UserService;
 import com.zextras.carbonio.user_management.testsupport.RedisTestServer;
-import redis.clients.jedis.Jedis;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import redis.clients.jedis.Jedis;
 
 class RedisMyselfTest {
 
@@ -112,9 +111,7 @@ class RedisMyselfTest {
     registry = new ConfiguredTokenRegistry(cached);
     verifier = new AuthTokenVerifier(cached, clock, registry);
     cachedDirectory = cached;
-    directory =
-        new LdapUserDirectory(
-            cached, new AccountResolver(cached), verifier, clock);
+    directory = new LdapUserDirectory(cached, new AccountResolver(cached), verifier, clock);
     myselfCache = new UserMyselfCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker, clock);
     service =
         new UserService(

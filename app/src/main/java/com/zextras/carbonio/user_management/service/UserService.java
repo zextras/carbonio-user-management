@@ -63,7 +63,12 @@ public class UserService {
       UserInfoCache userInfoCache,
       UserMyselfCache userMyselfCache,
       LdapSettings ldapSettings) {
-    this(directory, userInfoCache, userMyselfCache, ldapSettings.waitBudget(), TokenRevocation.NEVER);
+    this(
+        directory,
+        userInfoCache,
+        userMyselfCache,
+        ldapSettings.waitBudget(),
+        TokenRevocation.NEVER);
   }
 
   UserService(

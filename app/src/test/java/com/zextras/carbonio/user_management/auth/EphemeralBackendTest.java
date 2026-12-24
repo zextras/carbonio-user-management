@@ -79,12 +79,13 @@ class EphemeralBackendTest {
   @Test
   void aUnknownSchemeIsInvalidAndNamesTheAttributeAndTheValue() {
     for (String url : new String[] {"memcached://host:11211", "", "http://host", "ssdb://h:1"}) {
-      assertThat(from(url)).isInstanceOfSatisfying(
-          Invalid.class,
-          invalid ->
-              assertThat(invalid.reason())
-                  .contains("zimbraEphemeralBackendURL")
-                  .contains("'" + url + "'"));
+      assertThat(from(url))
+          .isInstanceOfSatisfying(
+              Invalid.class,
+              invalid ->
+                  assertThat(invalid.reason())
+                      .contains("zimbraEphemeralBackendURL")
+                      .contains("'" + url + "'"));
     }
   }
 
@@ -169,7 +170,8 @@ class EphemeralBackendTest {
             Map.entry("0010", 10_000L));
     expected.forEach(
         (raw, millis) ->
-            assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, raw))).maxWaitMillis())
+            assertThat(
+                    ((Redis) EphemeralBackend.from(config("redis://h", null, raw))).maxWaitMillis())
                 .as(raw)
                 .isEqualTo(millis));
   }
@@ -178,7 +180,18 @@ class EphemeralBackendTest {
   void aZeroAbsentOrInvalidTimeoutGivesTheBoundedDefault() {
     for (String raw :
         new String[] {
-          null, "0", "0ms", "0s", "abc", "", "-5", "5 s", "5S", "5.5", "ms", "99999999999999999999",
+          null,
+          "0",
+          "0ms",
+          "0s",
+          "abc",
+          "",
+          "-5",
+          "5 s",
+          "5S",
+          "5.5",
+          "ms",
+          "99999999999999999999",
           "9223372036854775807d"
         }) {
       assertThat(((Redis) EphemeralBackend.from(config("redis://h", null, raw))).maxWaitMillis())

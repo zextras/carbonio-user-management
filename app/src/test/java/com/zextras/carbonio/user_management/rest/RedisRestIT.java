@@ -67,7 +67,12 @@ class RedisRestIT extends BaseIT {
   void aTokenRegisteredOnlyInRedisIsAcceptedAndAnLdapOnlyOneIsNot() throws Exception {
     String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
 
-    given().header("ZM_AUTH_TOKEN", token).when().get("/internal/users/myself").then().statusCode(401);
+    given()
+        .header("ZM_AUTH_TOKEN", token)
+        .when()
+        .get("/internal/users/myself")
+        .then()
+        .statusCode(401);
 
     register(token);
 
@@ -85,19 +90,34 @@ class RedisRestIT extends BaseIT {
     String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
     register(token);
     for (int i = 0; i < 3; i++) {
-      given().header("ZM_AUTH_TOKEN", token).when().get("/internal/users/myself").then().statusCode(200);
+      given()
+          .header("ZM_AUTH_TOKEN", token)
+          .when()
+          .get("/internal/users/myself")
+          .then()
+          .statusCode(200);
     }
 
     unregister(token);
 
-    given().header("ZM_AUTH_TOKEN", token).when().get("/internal/users/myself").then().statusCode(401);
+    given()
+        .header("ZM_AUTH_TOKEN", token)
+        .when()
+        .get("/internal/users/myself")
+        .then()
+        .statusCode(401);
   }
 
   @Test
   void aStoppedRedisAnswers424OnMyselfOnlyAndTheServiceRecovers() throws Exception {
     String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
     register(token);
-    given().header("ZM_AUTH_TOKEN", token).when().get("/internal/users/myself").then().statusCode(200);
+    given()
+        .header("ZM_AUTH_TOKEN", token)
+        .when()
+        .get("/internal/users/myself")
+        .then()
+        .statusCode(200);
 
     RedisTestServer.pause();
 

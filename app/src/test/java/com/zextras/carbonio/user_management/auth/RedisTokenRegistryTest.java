@@ -18,7 +18,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import redis.clients.jedis.Jedis;
@@ -245,7 +244,8 @@ class RedisTokenRegistryTest {
       proceed.countDown();
       assertThat(inFlight.get(5, TimeUnit.SECONDS)).isFalse();
       assertThat(pool.closes).hasValue(1);
-      assertThatThrownBy(() -> registry.isRegistered(token(1))).isInstanceOf(RetiredException.class);
+      assertThatThrownBy(() -> registry.isRegistered(token(1)))
+          .isInstanceOf(RetiredException.class);
     } finally {
       executor.shutdownNow();
     }

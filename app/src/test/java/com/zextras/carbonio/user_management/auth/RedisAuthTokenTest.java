@@ -157,7 +157,8 @@ class RedisAuthTokenTest {
   }
 
   private long accountReads() {
-    return counting.reads("zimbraId=" + ACCOUNT_ID) + masterCounting.reads("zimbraId=" + ACCOUNT_ID);
+    return counting.reads("zimbraId=" + ACCOUNT_ID)
+        + masterCounting.reads("zimbraId=" + ACCOUNT_ID);
   }
 
   @Test
@@ -186,8 +187,7 @@ class RedisAuthTokenTest {
   }
 
   @Test
-  void ldapModeNeverRevalidatesACachedResultAndNeverTouchesRedis()
-      throws Exception {
+  void ldapModeNeverRevalidatesACachedResultAndNeverTouchesRedis() throws Exception {
     backend("ldap://default");
     assertThat(verifier.isRevoked(token(LDAP_ONLY_TOKEN_ID))).isFalse();
     assertThat(registry.revalidatesCachedResults()).isFalse();

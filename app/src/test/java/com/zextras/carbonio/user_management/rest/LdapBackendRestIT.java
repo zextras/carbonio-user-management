@@ -20,8 +20,7 @@ import org.junit.jupiter.api.Test;
 class LdapBackendRestIT extends BaseIT {
 
   @Test
-  void anLdapUrlRegistersTokensInLdapAndKeepsServingALoggedOutTokenFromTheCache()
-      throws Exception {
+  void anLdapUrlRegistersTokensInLdapAndKeepsServingALoggedOutTokenFromTheCache() throws Exception {
     String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
     given()
         .header("ZM_AUTH_TOKEN", token)
@@ -33,6 +32,11 @@ class LdapBackendRestIT extends BaseIT {
 
     soapLogout(token);
 
-    given().header("ZM_AUTH_TOKEN", token).when().get("/internal/users/myself").then().statusCode(200);
+    given()
+        .header("ZM_AUTH_TOKEN", token)
+        .when()
+        .get("/internal/users/myself")
+        .then()
+        .statusCode(200);
   }
 }

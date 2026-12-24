@@ -10,8 +10,8 @@ import java.util.Map;
 
 /**
  * Sets {@code zimbraEphemeralBackendURL} on the global config of the shared stack before the
- * application starts, and removes it when the application stops. The tokens are still issued by
- * the mailbox, which keeps writing them to LDAP.
+ * application starts, and removes it when the application stops. The tokens are still issued by the
+ * mailbox, which keeps writing them to LDAP.
  */
 public abstract class EphemeralBackendTestResource implements QuarkusTestResourceLifecycleManager {
 

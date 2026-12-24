@@ -103,6 +103,7 @@ List of third-party dependencies grouped by their license type.
 
     Apache-2.0:
 
+        * Apache Commons Pool (org.apache.commons:commons-pool2:2.12.0 - https://commons.apache.org/proper/commons-pool/)
         * Gson (com.google.code.gson:gson:2.14.0 - https://github.com/google/gson)
         * proto-google-common-protos (com.google.api.grpc:proto-google-common-protos:2.71.0 - https://github.com/googleapis/sdk-platform-java)
 
@@ -183,11 +184,16 @@ List of third-party dependencies grouped by their license type.
 
     MIT:
 
+        * Jedis (redis.clients:jedis:5.2.0 - https://github.com/redis/jedis)
         * SLF4J API Module (org.slf4j:slf4j-api:2.0.18 - http://www.slf4j.org)
 
     MIT-0:
 
         * reactive-streams (org.reactivestreams:reactive-streams:1.0.4 - http://www.reactive-streams.org/)
+
+    Public Domain:
+
+        * JSON in Java (org.json:json:20240303 - https://github.com/douglascrockford/JSON-java)
 
     The Apache License, Version 2.0:
 

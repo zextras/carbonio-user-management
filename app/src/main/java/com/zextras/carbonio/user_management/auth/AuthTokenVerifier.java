@@ -48,7 +48,8 @@ public class AuthTokenVerifier implements TokenRevocation {
       return false;
     }
     Optional<AuthTokenClaims> claims = decode(encoded);
-    return claims.isEmpty() || (claims.get().isZimbraUser() && !registry.isRegistered(claims.get()));
+    return claims.isEmpty()
+        || (claims.get().isZimbraUser() && !registry.isRegistered(claims.get()));
   }
 
   public Optional<VerifiedToken> verify(String encoded) {

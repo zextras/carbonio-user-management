@@ -4,9 +4,9 @@
 
 package com.zextras.carbonio.user_management.auth;
 
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.DEFAULT_REDIS_PORT;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.DEFAULT_REDIS_POOL_SIZE;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.DEFAULT_REDIS_PORT;
 
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
