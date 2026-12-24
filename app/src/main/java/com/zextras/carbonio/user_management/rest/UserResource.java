@@ -7,6 +7,7 @@ package com.zextras.carbonio.user_management.rest;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.AUTH_TOKEN_KEY;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.MAX_BATCH_USER_IDS;
 
+import com.zextras.carbonio.user_management.auth.TokenStoreUnavailableException;
 import com.zextras.carbonio.user_management.ldap.AmbiguousMatchException;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.rest.dto.MyselfDto;
@@ -107,6 +108,9 @@ public class UserResource {
   private static <T> RestResponse<T> handle(Supplier<RestResponse<T>> action) {
     try {
       return action.get();
+    } catch (TokenStoreUnavailableException e) {
+      logger.debug("Token store unavailable", e);
+      return RestResponse.status(StatusCodes.FAILED_DEPENDENCY);
     } catch (DirectoryException e) {
       logger.error(
           "Directory failure: {} (cause: {})",

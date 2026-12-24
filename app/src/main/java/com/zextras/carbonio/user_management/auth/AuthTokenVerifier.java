@@ -4,6 +4,7 @@ import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
+import com.zextras.carbonio.user_management.service.TokenRevocation;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
@@ -21,18 +22,33 @@ import org.slf4j.LoggerFactory;
 
 // Mailbox /internal/accounts/myself checks.
 @ApplicationScoped
-public class AuthTokenVerifier {
+public class AuthTokenVerifier implements TokenRevocation {
 
   private static final Logger logger = LoggerFactory.getLogger(AuthTokenVerifier.class);
   private static final String HMAC_ALGORITHM = "HmacSHA1";
 
   private final CachedDirectory cachedDirectory;
   private final Clock clock;
+  private final TokenRegistry registry;
+
+  public AuthTokenVerifier(CachedDirectory cachedDirectory, Clock clock) {
+    this(cachedDirectory, clock, new LdapTokenRegistry(cachedDirectory));
+  }
 
   @Inject
-  public AuthTokenVerifier(CachedDirectory cachedDirectory, Clock clock) {
+  public AuthTokenVerifier(CachedDirectory cachedDirectory, Clock clock, TokenRegistry registry) {
     this.cachedDirectory = cachedDirectory;
     this.clock = clock;
+    this.registry = registry;
+  }
+
+  @Override
+  public boolean isRevoked(String encoded) {
+    if (!registry.revalidatesCachedResults()) {
+      return false;
+    }
+    Optional<AuthTokenClaims> claims = decode(encoded);
+    return claims.isEmpty() || (claims.get().isZimbraUser() && !registry.isRegistered(claims.get()));
   }
 
   public Optional<VerifiedToken> verify(String encoded) {
@@ -57,10 +73,9 @@ public class AuthTokenVerifier {
     if (account.isEmpty()) {
       return Optional.empty();
     }
-    if (token.isZimbraUser() && !account.get().account().isRegistered(token.tokenId())) {
-      account = cachedDirectory.reloadSessionAccount(token.accountId());
-      if (account.isEmpty() || !account.get().account().isRegistered(token.tokenId())) {
-        logger.debug("Auth token not registered on account {}", token.accountId());
+    if (token.isZimbraUser()) {
+      account = registry.authorize(account.get(), token);
+      if (account.isEmpty()) {
         return Optional.empty();
       }
     }
@@ -104,6 +119,17 @@ public class AuthTokenVerifier {
     if (!MessageDigest.isEqual(expected, hmac.getBytes(StandardCharsets.US_ASCII))) {
       return Optional.empty();
     }
+    return claims(data);
+  }
+
+  // Only for a token string that already passed verifySignature, e.g. the key of a cached result.
+  private static Optional<AuthTokenClaims> decode(String encoded) {
+    int first = encoded.indexOf('_');
+    int second = first < 0 ? -1 : encoded.indexOf('_', first + 1);
+    return second < 0 ? Optional.empty() : claims(encoded.substring(second + 1));
+  }
+
+  private static Optional<AuthTokenClaims> claims(String data) {
     try {
       String decoded = new String(HexFormat.of().parseHex(data), StandardCharsets.UTF_8);
       return Optional.of(AuthTokenClaims.from(BlobMetaData.decode(decoded)));

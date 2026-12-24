@@ -64,6 +64,13 @@ SPDX-License-Identifier: AGPL-3.0-only
       <version>7.0.4</version>
     </dependency>
 
+    <!-- Redis ephemeral store (same client and version as the mailbox) -->
+    <dependency>
+      <groupId>redis.clients</groupId>
+      <artifactId>jedis</artifactId>
+      <version>5.2.0</version>
+    </dependency>
+
     <!-- OpenTelemetry -->
     <dependency>
       <groupId>io.quarkus</groupId>

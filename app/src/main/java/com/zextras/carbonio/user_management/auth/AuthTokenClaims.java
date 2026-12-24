@@ -2,7 +2,7 @@ package com.zextras.carbonio.user_management.auth;
 
 import java.util.Map;
 
-record AuthTokenClaims(
+public record AuthTokenClaims(
     String accountId, Long expiresAt, String type, int tokenId, boolean anyAdmin) {
 
   static AuthTokenClaims from(Map<String, String> claims) {
@@ -16,7 +16,7 @@ record AuthTokenClaims(
             || "1".equals(claims.get("dlgadmin")));
   }
 
-  boolean isZimbraUser() {
+  public boolean isZimbraUser() {
     return type == null || type.isEmpty() || "zimbra".equals(type);
   }
 

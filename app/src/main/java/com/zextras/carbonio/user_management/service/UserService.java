@@ -37,6 +37,7 @@ public class UserService {
   private final UserDirectory directory;
   private final UserInfoCache userInfoCache;
   private final UserMyselfCache userMyselfCache;
+  private final TokenRevocation revocation;
   private final Duration waitBudget;
 
   // Coalescing maps: prevent concurrent calls for the same key.
@@ -52,8 +53,17 @@ public class UserService {
       UserDirectory directory,
       UserInfoCache userInfoCache,
       UserMyselfCache userMyselfCache,
+      LdapSettings ldapSettings,
+      TokenRevocation revocation) {
+    this(directory, userInfoCache, userMyselfCache, ldapSettings.waitBudget(), revocation);
+  }
+
+  public UserService(
+      UserDirectory directory,
+      UserInfoCache userInfoCache,
+      UserMyselfCache userMyselfCache,
       LdapSettings ldapSettings) {
-    this(directory, userInfoCache, userMyselfCache, ldapSettings.waitBudget());
+    this(directory, userInfoCache, userMyselfCache, ldapSettings.waitBudget(), TokenRevocation.NEVER);
   }
 
   UserService(
@@ -61,10 +71,20 @@ public class UserService {
       UserInfoCache userInfoCache,
       UserMyselfCache userMyselfCache,
       Duration waitBudget) {
+    this(directory, userInfoCache, userMyselfCache, waitBudget, TokenRevocation.NEVER);
+  }
+
+  UserService(
+      UserDirectory directory,
+      UserInfoCache userInfoCache,
+      UserMyselfCache userMyselfCache,
+      Duration waitBudget,
+      TokenRevocation revocation) {
     this.directory = directory;
     this.userInfoCache = userInfoCache;
     this.userMyselfCache = userMyselfCache;
     this.waitBudget = waitBudget;
+    this.revocation = revocation;
   }
 
   public Optional<UserMyself> getUserMyself(String token) {
@@ -72,6 +92,11 @@ public class UserService {
 
     Optional<UserMyself> cached = userMyselfCache.getByToken(token);
     if (cached.isPresent()) {
+      if (revocation.isRevoked(token)) {
+        userMyselfCache.invalidateByToken(token);
+        logger.debug("GetUserMyself: cached token no longer registered");
+        return Optional.empty();
+      }
       logger.debug("GetUserMyself cache hit");
       return cached;
     }
@@ -80,8 +105,16 @@ public class UserService {
         inflightMyself,
         token,
         "myself",
-        () -> userMyselfCache.getByToken(token),
+        () -> userMyselfCache.getByToken(token).filter(m -> !revoked(token)),
         () -> loadUserMyself(token));
+  }
+
+  private boolean revoked(String token) {
+    if (!revocation.isRevoked(token)) {
+      return false;
+    }
+    userMyselfCache.invalidateByToken(token);
+    return true;
   }
 
   private Optional<UserMyself> loadUserMyself(String token) {

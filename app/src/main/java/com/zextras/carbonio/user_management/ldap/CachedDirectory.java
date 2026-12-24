@@ -87,6 +87,10 @@ public class CachedDirectory {
     return readConfig(Long.MIN_VALUE, false);
   }
 
+  public Optional<Entry> cachedConfig() {
+    return Optional.ofNullable(config.getIfPresent(CONFIG_KEY));
+  }
+
   public Entry reloadConfig(long arrivalNanos) {
     return readConfig(arrivalNanos, true);
   }
