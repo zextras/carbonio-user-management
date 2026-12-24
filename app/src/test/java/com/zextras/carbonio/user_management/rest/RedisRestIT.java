@@ -23,7 +23,7 @@ import redis.clients.jedis.Jedis;
 
 @QuarkusIntegrationTest
 @WithTestResource(MailboxStackTestResource.class)
-@WithTestResource(value = EphemeralBackendTestResource.Redis.class, restrictToAnnotatedClass = true)
+@WithTestResource(EphemeralBackendTestResource.Redis.class)
 class RedisRestIT extends BaseIT {
 
   @AfterEach

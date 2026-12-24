@@ -16,9 +16,7 @@ import org.junit.jupiter.api.Test;
 
 @QuarkusIntegrationTest
 @WithTestResource(MailboxStackTestResource.class)
-@WithTestResource(
-    value = EphemeralBackendTestResource.LdapDefault.class,
-    restrictToAnnotatedClass = true)
+@WithTestResource(EphemeralBackendTestResource.LdapDefault.class)
 class LdapBackendRestIT extends BaseIT {
 
   @Test
