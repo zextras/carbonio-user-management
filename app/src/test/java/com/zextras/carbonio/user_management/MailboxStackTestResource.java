@@ -219,6 +219,25 @@ public class MailboxStackTestResource implements QuarkusTestResourceLifecycleMan
     }
   }
 
+  public static void setGlobalConfig(String attribute, String value) {
+    try (LDAPConnection admin =
+        new LDAPConnection(
+            openldap.getHost(),
+            openldap.getMappedPort(1389),
+            "uid=zimbra,cn=admins,cn=zimbra",
+            "password")) {
+      admin.modify(
+          "cn=config,cn=zimbra",
+          value == null
+              ? new com.unboundid.ldap.sdk.Modification(
+                  com.unboundid.ldap.sdk.ModificationType.REPLACE, attribute)
+              : new com.unboundid.ldap.sdk.Modification(
+                  com.unboundid.ldap.sdk.ModificationType.REPLACE, attribute, value));
+    } catch (LDAPException e) {
+      throw new IllegalStateException("Cannot set " + attribute + " on the global config", e);
+    }
+  }
+
   @Override
   public void stop() {
     // Containers are static singletons: they persist for the full test-run JVM lifetime.
