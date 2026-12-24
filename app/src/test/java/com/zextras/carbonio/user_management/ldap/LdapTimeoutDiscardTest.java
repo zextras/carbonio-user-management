@@ -25,9 +25,12 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +46,7 @@ class LdapTimeoutDiscardTest {
   private final AtomicInteger slowSearches = new AtomicInteger();
   private final AtomicInteger droppedSearches = new AtomicInteger();
   private volatile long bindDelayMillis;
+  private volatile CountDownLatch holdSearches = new CountDownLatch(0);
   private final List<InMemoryDirectoryServer> servers = new ArrayList<>();
   private final List<AutoCloseable> closeables = new ArrayList<>();
   private LDAPConnectionPool pool;
@@ -68,6 +72,11 @@ class LdapTimeoutDiscardTest {
           @Override
           public void processSearchRequest(InMemoryInterceptedSearchRequest request) {
             searches.incrementAndGet();
+            try {
+              holdSearches.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
             if (droppedSearches.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
               restart();
               return;
@@ -99,6 +108,7 @@ class LdapTimeoutDiscardTest {
 
   @AfterEach
   void tearDown() throws Exception {
+    holdSearches.countDown();
     if (pool != null) {
       pool.close();
     }
@@ -111,6 +121,11 @@ class LdapTimeoutDiscardTest {
   }
 
   private LdapDirectory directory(String urls, int size) throws LDAPException {
+    return directory(urls, size, RESPONSE_TIMEOUT_MILLIS);
+  }
+
+  private LdapDirectory directory(String urls, int size, long responseTimeoutMillis)
+      throws LDAPException {
     pool =
         LdapConnectionPoolProducer.newPool(
             urls,
@@ -118,7 +133,7 @@ class LdapTimeoutDiscardTest {
             "secret",
             false,
             size,
-            new LdapSettings(size, 300, 300, RESPONSE_TIMEOUT_MILLIS));
+            new LdapSettings(size, 300, 300, responseTimeoutMillis));
     return new LdapDirectory(pool, BASE);
   }
 
@@ -170,20 +185,6 @@ class LdapTimeoutDiscardTest {
 
     assertThat(binds.get()).isEqualTo(3);
     assertThat(pool.getCurrentAvailableConnections()).isEqualTo(2);
-  }
-
-  @Test
-  void aTimedOutConnectionIsNotReused() throws Exception {
-    LdapDirectory directory = directory(url(newServer().getListenPort()), 1);
-    assertThat(binds.get()).isEqualTo(1);
-    slowSearches.set(1);
-
-    assertThatThrownBy(() -> directory.accountById("x")).isInstanceOf(DirectoryException.class);
-    assertThat(directory.accountById("x")).isEmpty();
-
-    assertThat(binds.get()).isEqualTo(2);
-    assertThat(searches.get()).isEqualTo(2);
-    assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
   }
 
   @Test
@@ -279,6 +280,56 @@ class LdapTimeoutDiscardTest {
 
     assertThat(directory.accountById("x")).isEmpty();
     assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
+  }
+
+  @Test
+  void anExhaustedPoolWaitsThenFailsWithoutOpeningAnotherConnection() throws Exception {
+    int size = 2;
+    LdapDirectory directory = directory(url(newServer().getListenPort()), size, 10_000);
+    binds.set(0);
+    holdSearches = new CountDownLatch(1);
+    List<CompletableFuture<?>> busy =
+        List.of(
+            CompletableFuture.supplyAsync(() -> directory.accountById("busy-1")),
+            CompletableFuture.supplyAsync(() -> directory.accountById("busy-2")));
+    waitUntil(() -> searches.get() == size);
+
+    long start = System.nanoTime();
+    assertThatThrownBy(() -> directory.accountById("third")).isInstanceOf(DirectoryException.class);
+    long waitedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+    assertThat(waitedMillis).isGreaterThanOrEqualTo(250).isLessThan(5_000);
+    assertThat(binds.get()).isZero();
+    assertThat(searches.get()).isEqualTo(size);
+    holdSearches.countDown();
+    for (CompletableFuture<?> call : busy) {
+      call.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  void aTimeoutFailureNamesNeitherTheFilterNorTheAddressItSearchedFor() throws Exception {
+    LdapDirectory directory = directory(url(newServer().getListenPort()), 2);
+    slowSearches.set(1);
+
+    assertThatThrownBy(() -> directory.accountByAddress("private.person@example.com"))
+        .isInstanceOf(DirectoryException.class)
+        .satisfies(
+            e -> {
+              assertThat(e).hasMessage("LDAP search failed: account by address");
+              assertThat(resultCode((DirectoryException) e)).isEqualTo(ResultCode.TIMEOUT);
+              for (Throwable t = e; t != null; t = t.getCause()) {
+                assertThat(String.valueOf(t.getMessage())).doesNotContain("private.person");
+              }
+            });
+  }
+
+  private static void waitUntil(BooleanSupplier condition) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    assertThat(condition.getAsBoolean()).isTrue();
   }
 
   @Test

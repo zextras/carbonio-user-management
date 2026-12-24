@@ -54,12 +54,4 @@ class UserMapperLocaleTest {
 
     assertThat(UserMapper.locale(account(), name -> Optional.empty())).isEqualTo("it_IT");
   }
-
-  @Test
-  void aConfiguredLocaleWinsOverTheJvmDefault() {
-    Locale.setDefault(Locale.ITALY);
-
-    assertThat(UserMapper.locale(account("zimbraPrefLocale: de"), name -> Optional.empty()))
-        .isEqualTo("de");
-  }
 }

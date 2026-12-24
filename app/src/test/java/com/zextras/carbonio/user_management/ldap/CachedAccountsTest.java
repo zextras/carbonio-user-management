@@ -16,6 +16,9 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CachedAccountsTest {
 
@@ -27,8 +30,8 @@ class CachedAccountsTest {
   private static final long TTL_SECONDS = 900;
 
   @RegisterExtension
-  final ZimbraLdap zimbra =
-      ZimbraLdap.standard("zimbraDefaultDomainName: example.com");
+  final ZimbraLdap zimbra = ZimbraLdap.standard("zimbraDefaultDomainName: example.com");
+
   private CountingLdap counting;
   private final FakeTime time = new FakeTime();
   private CachedDirectory cached;
@@ -78,46 +81,40 @@ class CachedAccountsTest {
     return counting.reads().stream().filter(r -> r.contains("=" + address)).count();
   }
 
-  @Test
-  void anAccountLoadedByIdServesEveryOtherPathWithoutReadingAgain() {
-    directory.byId(ONE);
-    counting.reset();
-
-    assertThat(directory.byEmail("one@example.com")).isPresent();
-    assertThat(directory.byEmail("first@example.com")).isPresent();
-    assertThat(directory.byIds(List.of(ONE))).hasSize(1);
-    assertThat(directory.byId(ONE)).isPresent();
-
-    assertThat(counting.reads()).noneMatch(r -> r.contains("zimbraId=" + ONE));
-    assertThat(searchesFor("one@example.com")).isZero();
-    assertThat(searchesFor("first@example.com")).isZero();
+  enum LoadPath {
+    ID,
+    ADDRESS,
+    BATCH
   }
 
-  @Test
-  void anAccountLoadedByAddressServesTheIdAndTheBatchWithoutReadingAgain() {
-    directory.byEmail("older@example.com");
-    directory.byEmail("two@example.com");
+  @ParameterizedTest
+  @EnumSource(LoadPath.class)
+  void anAccountLoadedOnOnePathServesTheOthersWithoutReadingAgain(LoadPath path) {
+    List<String> addresses =
+        switch (path) {
+          case ID -> {
+            directory.byId(ONE);
+            yield List.of("one@example.com", "first@example.com");
+          }
+          case ADDRESS -> {
+            directory.byEmail("older@example.com");
+            directory.byEmail("two@example.com");
+            yield List.of("older@example.com", "two@example.com");
+          }
+          case BATCH -> {
+            directory.byIds(List.of(ONE, TWO));
+            yield List.of("older@example.com", "first@example.com");
+          }
+        };
+    String id = path == LoadPath.ADDRESS ? TWO : ONE;
     counting.reset();
 
-    assertThat(directory.byId(TWO)).isPresent();
-    assertThat(directory.byIds(List.of(TWO))).hasSize(1);
-    assertThat(directory.byEmail("older@example.com")).isPresent();
+    assertThat(directory.byId(id)).isPresent();
+    assertThat(directory.byIds(List.of(id))).hasSize(1);
+    addresses.forEach(address -> assertThat(directory.byEmail(address)).isPresent());
 
     assertThat(accountReads()).isZero();
-    assertThat(searchesFor("older@example.com")).isZero();
-  }
-
-  @Test
-  void aBatchLoadedAccountServesTheIdAndTheAddresses() {
-    directory.byIds(List.of(ONE, TWO));
-    counting.reset();
-
-    assertThat(directory.byId(ONE)).isPresent();
-    assertThat(directory.byEmail("older@example.com")).isPresent();
-    assertThat(directory.byEmail("first@example.com")).isPresent();
-
-    assertThat(accountReads()).isZero();
-    assertThat(searchesFor("older@example.com")).isZero();
+    addresses.forEach(address -> assertThat(searchesFor(address)).isZero());
   }
 
   @Test
@@ -133,23 +130,18 @@ class CachedAccountsTest {
     assertThat(searches.getFirst()).contains(TWO).contains(THREE).doesNotContain(ONE);
   }
 
-  @Test
-  void anAliasDomainAddressIsResolvedOnTheCachedTargetWithoutSearchingIt() {
-    directory.byId(ONE);
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anAliasDomainAddressIsResolvedOnItsTarget(boolean targetCached) {
+    if (targetCached) {
+      directory.byId(ONE);
+    }
     counting.reset();
 
     assertThat(directory.byEmail("one@alias.example")).isPresent();
 
     assertThat(searchesFor("one@alias.example")).isEqualTo(1);
-    assertThat(searchesFor("one@example.com")).isZero();
-  }
-
-  @Test
-  void anAliasDomainAddressSearchesTheTargetOnlyWhenItIsNotCached() {
-    assertThat(directory.byEmail("one@alias.example")).isPresent();
-
-    assertThat(searchesFor("one@alias.example")).isEqualTo(1);
-    assertThat(searchesFor("one@example.com")).isEqualTo(1);
+    assertThat(searchesFor("one@example.com")).isEqualTo(targetCached ? 0 : 1);
   }
 
   @Test
@@ -170,17 +162,6 @@ class CachedAccountsTest {
     cached.reloadSessionAccount(ONE);
 
     assertThat(directory.byId(ONE).orElseThrow().cacheTtl()).isEqualTo(Duration.ofSeconds(900));
-  }
-
-  @Test
-  void anExpiredAccountIsReadAgain() {
-    directory.byId(ONE);
-    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
-    counting.reset();
-
-    directory.byId(ONE);
-
-    assertThat(accountReads()).isEqualTo(1);
   }
 
   private LdapUserDirectory directoryWithTtl(long ttlSeconds) {

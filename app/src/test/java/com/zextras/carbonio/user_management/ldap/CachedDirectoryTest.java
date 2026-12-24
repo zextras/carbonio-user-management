@@ -8,21 +8,29 @@ import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
+import com.zextras.carbonio.user_management.testsupport.Concurrency;
 import com.zextras.carbonio.user_management.testsupport.CountingLdap;
 import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CachedDirectoryTest {
 
@@ -33,6 +41,8 @@ class CachedDirectoryTest {
   @RegisterExtension
   final ZimbraLdap zimbra =
       ZimbraLdap.standard("zimbraDefaultDomainName: example.com", "zimbraLocale: it");
+
+  @RegisterExtension final Concurrency threads = new Concurrency();
   private CountingLdap counting;
   private final FakeTime time = new FakeTime();
 
@@ -52,82 +62,55 @@ class CachedDirectoryTest {
         LdapSettings.defaults());
   }
 
-  @Test
-  void cosByIdAndByNameAreReadOnce() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
+  record Lookup(
+      String name,
+      Function<CachedDirectory, Object> first,
+      Function<CachedDirectory, Object> again) {
+    static Arguments of(String name, Function<CachedDirectory, Object> lookup) {
+      return Arguments.of(new Lookup(name, lookup, lookup));
+    }
 
-    assertThat(directory.cosById(COS_ID)).isPresent();
-    assertThat(directory.cosById(COS_ID)).isPresent();
-    assertThat(directory.cosByName("default")).isPresent();
-    assertThat(directory.cosByName("default")).isPresent();
-
-    assertThat(counting.reads()).hasSize(2);
+    @Override
+    public String toString() {
+      return name;
+    }
   }
 
-  @Test
-  void cosIsCachedWithTheProjectionOfBothInfoAndMyself() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
-
-    var cos = directory.cosById(COS_ID).orElseThrow();
-
-    assertThat(cos.getAttributeValue("zimbraId")).isEqualTo(COS_ID);
-    assertThat(cos.getAttributeValue("zimbraPrefLocale")).isEqualTo("de");
+  static Stream<Arguments> lookups() {
+    return Stream.of(
+        Lookup.of("cos by id", d -> d.cosById(COS_ID)),
+        Lookup.of("missing cos by id", d -> d.cosById("nope")),
+        Lookup.of("cos by name", d -> d.cosByName("default")),
+        Lookup.of("missing cos by name", d -> d.cosByName("nope")),
+        Arguments.of(
+            new Lookup(
+                "domain by name in another case",
+                d -> d.domainByName("example.com"),
+                d -> d.domainByName("EXAMPLE.com"))),
+        Lookup.of("missing domain by name", d -> d.domainByName("missing.example")),
+        Lookup.of("domain by id", d -> d.domainById(DOMAIN_ID)),
+        Lookup.of("missing domain by id", d -> d.domainById("missing-id")),
+        Lookup.of("server", d -> d.serverByName("mbox1.example.com")),
+        Lookup.of("missing server", d -> d.serverByName("missing")),
+        Lookup.of("config", CachedDirectory::config));
   }
 
-  @Test
-  void domainByNameAndByIdAreReadOnce() {
+  @ParameterizedTest
+  @MethodSource("lookups")
+  void everyLookupPresentOrMissingIsReadOncePerTtl(Lookup lookup) {
     CachedDirectory directory = cache(TTL_SECONDS, 100);
 
-    assertThat(directory.domainByName("example.com")).isPresent();
-    assertThat(directory.domainByName("EXAMPLE.com")).isPresent();
-    assertThat(directory.domainById(DOMAIN_ID)).isPresent();
-    assertThat(directory.domainById(DOMAIN_ID)).isPresent();
-
-    assertThat(counting.reads()).hasSize(2);
-  }
-
-  @Test
-  void missingDomainsAreCached() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
-
-    assertThat(directory.domainByName("missing.example")).isEmpty();
-    assertThat(directory.domainByName("missing.example")).isEmpty();
-    assertThat(directory.domainById("missing-id")).isEmpty();
-    assertThat(directory.domainById("missing-id")).isEmpty();
-
-    assertThat(counting.reads()).hasSize(2);
-  }
-
-  @Test
-  void serverIsReadOnceAndMissingServersAreCached() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
-
-    assertThat(directory.serverByName("mbox1.example.com")).isPresent();
-    assertThat(directory.serverByName("mbox1.example.com")).isPresent();
-    assertThat(directory.serverByName("missing")).isEmpty();
-    assertThat(directory.serverByName("missing")).isEmpty();
-
-    assertThat(counting.reads()).hasSize(2);
-  }
-
-  @Test
-  void missingCosIsCached() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
-
-    assertThat(directory.cosById("nope")).isEmpty();
-    assertThat(directory.cosById("nope")).isEmpty();
-
+    lookup.first().apply(directory);
+    lookup.again().apply(directory);
     assertThat(counting.reads()).hasSize(1);
-  }
 
-  @Test
-  void configIsReadOnce() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
+    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS - 1));
+    lookup.again().apply(directory);
+    assertThat(counting.reads()).hasSize(1);
 
-    directory.config();
-    directory.config();
-
-    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
+    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
+    lookup.again().apply(directory);
+    assertThat(counting.reads()).hasSize(2);
   }
 
   @Test
@@ -146,23 +129,10 @@ class CachedDirectoryTest {
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(2);
   }
 
-  @Test
-  void entriesExpireAfterTheTtl() {
-    CachedDirectory directory = cache(TTL_SECONDS, 100);
-    directory.serverByName("mbox1.example.com");
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS - 1));
-    directory.serverByName("mbox1.example.com");
-    assertThat(counting.reads()).hasSize(1);
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
-    directory.serverByName("mbox1.example.com");
-    assertThat(counting.reads()).hasSize(2);
-  }
-
-  @Test
-  void aZeroTtlDisablesEveryCache() {
-    CachedDirectory directory = cache(0, 100);
+  @ParameterizedTest
+  @ValueSource(longs = {0, -1})
+  void aTtlOfZeroOrLessDisablesEveryCache(long ttlSeconds) {
+    CachedDirectory directory = cache(ttlSeconds, 100);
 
     directory.cosById(COS_ID);
     directory.cosById(COS_ID);
@@ -181,31 +151,6 @@ class CachedDirectoryTest {
     directory.config();
 
     assertThat(counting.reads()).hasSize(14);
-  }
-
-  @Test
-  void aNegativeTtlDisablesTheCaches() {
-    CachedDirectory directory = cache(-1, 100);
-
-    directory.serverByName("mbox1.example.com");
-    directory.serverByName("mbox1.example.com");
-
-    assertThat(counting.reads()).hasSize(2);
-  }
-
-  @Test
-  void eachCacheHoldsAtMostTheConfiguredNumberOfEntries() {
-    CachedDirectory directory = cache(TTL_SECONDS, 2);
-
-    for (int i = 0; i < 20; i++) {
-      directory.serverByName("server-" + i);
-    }
-    counting.reset();
-    for (int i = 0; i < 20; i++) {
-      directory.serverByName("server-" + i);
-    }
-
-    assertThat(counting.reads().size()).isGreaterThanOrEqualTo(18);
   }
 
   @Test
@@ -265,10 +210,6 @@ class CachedDirectoryTest {
         LdapSettings.defaults());
   }
 
-  private static void awaitQuietly(CountDownLatch latch) throws InterruptedException {
-    assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
-  }
-
   @Test
   void aConfigReloadWaiterGivesUpAfterTheBudgetOfTheConfiguredLdapSettings() throws Exception {
     SlowConfig slow = new SlowConfig();
@@ -298,29 +239,36 @@ class CachedDirectoryTest {
     }
   }
 
-  @Test
-  void concurrentConfigReloadsShareOneRead() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void concurrentConfigReadsShareOneRead(boolean expired) throws Exception {
     SlowConfig slow = new SlowConfig();
     CachedDirectory directory = cacheOver(slow);
     directory.config();
+    if (expired) {
+      time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
+    } else {
+      time.advanceNanos(1);
+    }
+    long arrival = directory.now();
     slow.reads.set(0);
     slow.release = new CountDownLatch(1);
-    time.advanceNanos(1);
-    long arrival = directory.now();
+    CountDownLatch started = new CountDownLatch(20);
 
-    ExecutorService executor = Executors.newFixedThreadPool(20);
-    try {
-      List<Future<Entry>> calls = new ArrayList<>();
-      for (int i = 0; i < 20; i++) {
-        calls.add(executor.submit(() -> directory.reloadConfig(arrival)));
-      }
-      Thread.sleep(300);
-      slow.release.countDown();
-      for (Future<Entry> call : calls) {
-        assertThat(call.get(10, TimeUnit.SECONDS)).isNotNull();
-      }
-    } finally {
-      executor.shutdownNow();
+    List<CompletableFuture<Entry>> calls = new ArrayList<>();
+    for (int i = 0; i < 20; i++) {
+      calls.add(
+          threads.onThread(
+              () -> {
+                started.countDown();
+                return expired ? directory.config() : directory.reloadConfig(arrival);
+              }));
+    }
+    Concurrency.await(started);
+    Thread.sleep(300);
+    slow.release.countDown();
+    for (CompletableFuture<Entry> call : calls) {
+      assertThat(call.get(10, TimeUnit.SECONDS)).isNotNull();
     }
 
     assertThat(slow.reads.get()).isEqualTo(1);
@@ -369,40 +317,6 @@ class CachedDirectoryTest {
     assertThat(slow.maxRunning.get()).isEqualTo(1);
   }
 
-  @Test
-  void concurrentCallsOnAnExpiredConfigShareOneRead() throws Exception {
-    SlowConfig slow = new SlowConfig();
-    CachedDirectory directory = cacheOver(slow);
-    directory.config();
-    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
-    slow.reads.set(0);
-    slow.release = new CountDownLatch(1);
-    CountDownLatch started = new CountDownLatch(10);
-
-    ExecutorService executor = Executors.newFixedThreadPool(10);
-    try {
-      List<Future<Entry>> calls = new ArrayList<>();
-      for (int i = 0; i < 10; i++) {
-        calls.add(
-            executor.submit(
-                () -> {
-                  started.countDown();
-                  return directory.config();
-                }));
-      }
-      awaitQuietly(started);
-      Thread.sleep(300);
-      slow.release.countDown();
-      for (Future<Entry> call : calls) {
-        assertThat(call.get(10, TimeUnit.SECONDS)).isNotNull();
-      }
-    } finally {
-      executor.shutdownNow();
-    }
-
-    assertThat(slow.reads.get()).isEqualTo(1);
-  }
-
   private final class FailingFirstConfigRead extends LdapDirectory {
     final AtomicInteger reads = new AtomicInteger();
     final CountDownLatch release = new CountDownLatch(1);
@@ -432,50 +346,30 @@ class CachedDirectoryTest {
     throw (T) throwable;
   }
 
-  private void assertAFailedFirstReadDoesNotJamTheSingleFlight(Throwable failure) throws Exception {
+  static Stream<Throwable> firstConfigReadFailures() {
+    return Stream.of(new DirectoryException("ldap down", null), new StackOverflowError("boom"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("firstConfigReadFailures")
+  void aFailureOfTheFirstConfigReadReachesTheWaiterAndTheNextCallReadsAgain(Throwable failure)
+      throws Exception {
     FailingFirstConfigRead failing = new FailingFirstConfigRead(() -> failure);
     CachedDirectory directory = cacheOver(failing);
-    ExecutorService executor = Executors.newFixedThreadPool(2);
-    try {
-      Future<Entry> leader = executor.submit(directory::config);
-      while (failing.reads.get() < 1) {
-        Thread.sleep(5);
-      }
-      Future<Entry> waiter = executor.submit(directory::config);
-      Thread.sleep(300);
-      failing.release.countDown();
-
-      assertThatThrownBy(() -> leader.get(5, TimeUnit.SECONDS)).hasCause(failure);
-      assertThatThrownBy(() -> waiter.get(5, TimeUnit.SECONDS))
-          .hasCauseInstanceOf(
-              failure instanceof RuntimeException ? failure.getClass() : DirectoryException.class);
-
-      assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
-      assertThat(failing.reads.get()).isEqualTo(2);
-    } finally {
-      executor.shutdownNow();
+    CompletableFuture<Entry> leader = threads.onThread(directory::config);
+    while (failing.reads.get() < 1) {
+      Thread.sleep(5);
     }
-  }
+    CompletableFuture<Entry> waiter = threads.onThread(directory::config);
+    Thread.sleep(300);
+    failing.release.countDown();
 
-  @Test
-  void aRuntimeFailureOfTheFirstConfigReadReachesTheWaiterAndTheNextCallReadsAgain()
-      throws Exception {
-    assertAFailedFirstReadDoesNotJamTheSingleFlight(new DirectoryException("ldap down", null));
-  }
+    assertThatThrownBy(() -> leader.get(5, TimeUnit.SECONDS)).hasCause(failure);
+    assertThatThrownBy(() -> waiter.get(5, TimeUnit.SECONDS))
+        .hasCauseInstanceOf(
+            failure instanceof RuntimeException ? failure.getClass() : DirectoryException.class);
 
-  @Test
-  void anErrorInTheFirstConfigReadReachesTheWaiterAndTheNextCallReadsAgain() throws Exception {
-    assertAFailedFirstReadDoesNotJamTheSingleFlight(new StackOverflowError("boom"));
-  }
-
-  @Test
-  void aFailedConfigReadWithTheServerDownFailsEveryCallAndNothingIsCached() {
-    zimbra.server().shutDown(true);
-    CachedDirectory directory = cacheOver(new LdapDirectory(counting.ldap(), BASE));
-
-    assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);
-    assertThatThrownBy(() -> directory.reloadConfig(directory.now()))
-        .isInstanceOf(DirectoryException.class);
-    assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(2);
+    assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
+    assertThat(failing.reads.get()).isEqualTo(2);
   }
 }

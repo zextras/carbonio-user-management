@@ -6,46 +6,38 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.unboundid.ldap.sdk.Attribute;
 import com.unboundid.ldap.sdk.Entry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AccountResolverTest {
 
-  @Test
-  void mapsUidAndDomainComponents() {
-    assertThat(AccountResolver.dnToEmail("uid=foo,ou=people,dc=example,dc=com"))
-        .isEqualTo("foo@example.com");
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "uid=foo,ou=people,dc=example,dc=com|foo@example.com",
+        "uid=zimbra,cn=admins,cn=zimbra|zimbra",
+        "cn=group,ou=people,dc=a,dc=b|group@a.b",
+        "uid=foo\\;bar,ou=people,dc=example,dc=com|foo;bar@example.com",
+        "uid=a\\2Bb,dc=example,dc=com|a+b@example.com",
+        "uid=foo,cn=bar,dc=example,dc=com|foo@example.com"
+      })
+  void theFirstRdnAndTheDomainComponentsMapToTheAddress(String dn, String expected) {
+    assertThat(AccountResolver.dnToEmail(dn)).isEqualTo(expected);
   }
 
-  @Test
-  void withoutDomainComponentsTheLocalPartIsReturnedAlone() {
-    assertThat(AccountResolver.dnToEmail("uid=zimbra,cn=admins,cn=zimbra")).isEqualTo("zimbra");
-  }
-
-  @Test
-  void aCnFirstRdnIsAcceptedAsAlternate() {
-    assertThat(AccountResolver.dnToEmail("cn=group,ou=people,dc=a,dc=b")).isEqualTo("group@a.b");
-  }
-
-  @Test
-  void unescapesRdnValues() {
-    assertThat(AccountResolver.dnToEmail("uid=foo\\;bar,ou=people,dc=example,dc=com"))
-        .isEqualTo("foo;bar@example.com");
-    assertThat(AccountResolver.dnToEmail("uid=a\\2Bb,dc=example,dc=com"))
-        .isEqualTo("a+b@example.com");
-  }
-
-  @Test
-  void theLocalPartComesOnlyFromTheFirstRdn() {
-    assertThatThrownBy(() -> AccountResolver.dnToEmail("ou=people,uid=foo,dc=example,dc=com"))
-        .isInstanceOf(DirectoryException.class);
-  }
-
-  @Test
-  void anUnsupportedFirstRdnFails() {
-    assertThatThrownBy(() -> AccountResolver.dnToEmail("ou=people,dc=example,dc=com"))
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "ou=people,uid=foo,dc=example,dc=com",
+        "ou=people,dc=example,dc=com",
+        "dc=example,dc=com"
+      })
+  void unmappableDnsFail(String dn) {
+    assertThatThrownBy(() -> AccountResolver.dnToEmail(dn))
         .isInstanceOf(DirectoryException.class)
         .hasMessage("Unable to map the dn to an email");
-    assertThatThrownBy(() -> AccountResolver.dnToEmail("dc=example,dc=com"))
-        .isInstanceOf(DirectoryException.class);
   }
 
   @Test
@@ -57,11 +49,5 @@ class AccountResolverTest {
     assertThatThrownBy(() -> AccountResolver.accountName(entry))
         .isInstanceOf(DirectoryException.class)
         .hasMessage("Unable to map the dn to an email of account acc-1");
-  }
-
-  @Test
-  void aFirstRdnWithUidWinsOverLaterCn() {
-    assertThat(AccountResolver.dnToEmail("uid=foo,cn=bar,dc=example,dc=com"))
-        .isEqualTo("foo@example.com");
   }
 }

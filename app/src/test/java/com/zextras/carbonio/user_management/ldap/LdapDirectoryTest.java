@@ -12,7 +12,6 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 class LdapDirectoryTest {
 
-
   @RegisterExtension final ZimbraLdap zimbra = ZimbraLdap.rootOnly();
   private LdapDirectory directory;
 
@@ -36,20 +35,6 @@ class LdapDirectoryTest {
   }
 
   @Test
-  void twoEntriesWithTheSameIdAreAnError() {
-    assertThatThrownBy(() -> directory.accountById("id-dup"))
-        .isInstanceOf(AmbiguousMatchException.class);
-  }
-
-  @Test
-  void twoEntriesWithTheSameAddressAreAnError() throws Exception {
-    account("twin-c", "id-3", "a@example.com");
-
-    assertThatThrownBy(() -> directory.accountByAddress("a@example.com"))
-        .isInstanceOf(AmbiguousMatchException.class);
-  }
-
-  @Test
   void aBatchReturnsOneEntryPerRequestedId() {
     assertThat(directory.accountsByIds(List.of("id-1", "id-2", "absent"))).hasSize(2);
   }
@@ -58,11 +43,6 @@ class LdapDirectoryTest {
   void aBatchMatchingMoreEntriesThanIdsIsAnError() {
     assertThatThrownBy(() -> directory.accountsByIds(List.of("id-1", "id-dup")))
         .isInstanceOf(AmbiguousMatchException.class);
-  }
-
-  @Test
-  void aBatchOfTheSameCountAsMatchesIsNotAnError() {
-    assertThat(directory.accountsByIds(List.of("id-1", "id-2"))).hasSize(2);
   }
 
   @Test

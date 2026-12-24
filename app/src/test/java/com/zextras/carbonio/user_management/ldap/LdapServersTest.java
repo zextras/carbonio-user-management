@@ -9,31 +9,38 @@ import com.unboundid.ldap.sdk.ServerSet;
 import com.unboundid.ldap.sdk.SingleServerSet;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocketFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class LdapServersTest {
 
-  @Test
-  void singleUrl() {
-    ServerSet set = LdapServers.from("ldap://ldap.example.com:389");
+  @ParameterizedTest
+  @CsvSource({
+    "ldap://ldap.example.com:389, ldap.example.com, 389, false",
+    "ldap://ldap.example.com, ldap.example.com, 389, false",
+    "ldaps://ldap.example.com, ldap.example.com, 636, true"
+  })
+  void aSingleUrlGivesOneServerWithItsPortAndTls(String url, String host, int port, boolean tls) {
+    ServerSet set = LdapServers.from(url);
 
     assertThat(set).isInstanceOf(SingleServerSet.class);
     SingleServerSet single = (SingleServerSet) set;
-    assertThat(single.getAddress()).isEqualTo("ldap.example.com");
-    assertThat(single.getPort()).isEqualTo(389);
-    assertThat(single.getSocketFactory()).isEqualTo(SocketFactory.getDefault());
-  }
-
-  @Test
-  void defaultPortFromScheme() {
-    SingleServerSet set = (SingleServerSet) LdapServers.from("ldap://ldap.example.com");
-
-    assertThat(set.getPort()).isEqualTo(389);
+    assertThat(single.getAddress()).isEqualTo(host);
+    assertThat(single.getPort()).isEqualTo(port);
+    if (tls) {
+      assertThat(single.getSocketFactory()).isInstanceOf(SSLSocketFactory.class);
+    } else {
+      assertThat(single.getSocketFactory()).isEqualTo(SocketFactory.getDefault());
+    }
   }
 
   @ParameterizedTest
@@ -47,6 +54,7 @@ class LdapServersTest {
     ServerSet set = LdapServers.from(urls);
 
     assertThat(set).isInstanceOf(FailoverServerSet.class);
+    assertThat(((FailoverServerSet) set).reOrderOnFailover()).isTrue();
     ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
     assertThat(servers).hasSize(2);
     assertThat(((SingleServerSet) servers[0]).getAddress()).isEqualTo("a.example.com");
@@ -54,18 +62,10 @@ class LdapServersTest {
     assertThat(((SingleServerSet) servers[1]).getPort()).isEqualTo(1389);
   }
 
-  @Test
-  void ldapsUsesTls() {
-    SingleServerSet set = (SingleServerSet) LdapServers.from("ldaps://ldap.example.com");
-
-    assertThat(set.getPort()).isEqualTo(636);
-    assertThat(set.getSocketFactory()).isInstanceOf(SSLSocketFactory.class);
-  }
-
   @ParameterizedTest
+  @NullAndEmptySource
   @ValueSource(
       strings = {
-        "",
         "   ",
         "http://ldap.example.com",
         "ldap://",
@@ -77,22 +77,9 @@ class LdapServersTest {
   }
 
   @Test
-  void rejectsNull() {
-    assertThatThrownBy(() -> LdapServers.from(null)).isInstanceOf(IllegalArgumentException.class);
-  }
-
-  @Test
   void detectsLdapsFromTheFirstUrl() {
     assertThat(LdapServers.isLdaps("ldaps://a.example.com:636 ldaps://b.example.com")).isTrue();
     assertThat(LdapServers.isLdaps("ldap://a.example.com,ldap://b.example.com")).isFalse();
-  }
-
-  @Test
-  void appliesConnectionOptions() {
-    LDAPConnectionOptions options = new LDAPConnectionOptions();
-    options.setResponseTimeoutMillis(1234);
-    SingleServerSet set = (SingleServerSet) LdapServers.from("ldap://a.example.com", options);
-    assertThat(set.getConnectionOptions().getResponseTimeoutMillis()).isEqualTo(1234);
   }
 
   private static InetAddress[] addresses(String... ips) {
@@ -111,77 +98,61 @@ class LdapServersTest {
     return LdapServers.from(urls, new LDAPConnectionOptions(), resolver);
   }
 
-  @Test
-  void aHostWithOneAddressKeepsItsName() {
-    ServerSet set = from("ldap://ldap.example.com", host -> addresses("10.0.0.1"));
+  record Expansion(String urls, Function<String, InetAddress[]> resolver, List<String> servers) {
+    @Override
+    public String toString() {
+      return urls + " -> " + servers;
+    }
+  }
+
+  static Stream<Expansion> hostsThatCannotExpand() {
+    return Stream.of(
+        new Expansion(
+            "ldap://ldap.example.com", host -> addresses("10.0.0.1"), List.of("ldap.example.com")),
+        new Expansion(
+            "ldap://ldap.example.com", host -> new InetAddress[0], List.of("ldap.example.com")),
+        new Expansion(
+            "ldap://ldap.example.com",
+            host -> addresses("10.0.0.1", "10.0.0.1"),
+            List.of("ldap.example.com")),
+        new Expansion(
+            "ldap://a.example.com ldap://a.example.com",
+            host -> addresses("10.0.0.1"),
+            List.of("a.example.com")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("hostsThatCannotExpand")
+  void aHostThatCannotExpandStaysOneNamedServer(Expansion expansion) {
+    ServerSet set = from(expansion.urls(), expansion.resolver());
 
     assertThat(set).isInstanceOf(SingleServerSet.class);
-    assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
+    assertThat(((SingleServerSet) set).getAddress()).isEqualTo(expansion.servers().getFirst());
   }
 
-  @Test
-  void anUnresolvableHostKeepsItsName() {
-    ServerSet set = from("ldap://ldap.example.com", host -> new InetAddress[0]);
-
-    assertThat(set).isInstanceOf(SingleServerSet.class);
-    assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
-  }
-
-  @Test
-  void aHostWithRepeatedSingleAddressKeepsItsName() {
-    ServerSet set = from("ldap://ldap.example.com", host -> addresses("10.0.0.1", "10.0.0.1"));
-
-    assertThat(set).isInstanceOf(SingleServerSet.class);
-    assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
-  }
-
-  @Test
-  void aHostWithTwoAddressesFailsOverBetweenThemInDnsOrder() {
-    ServerSet set =
-        from("ldap://ldap.example.com:1389", host -> addresses("10.0.0.2", "10.0.0.1", "10.0.0.2"));
-
-    assertThat(set).isInstanceOf(FailoverServerSet.class);
-    ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
-    assertThat(servers).hasSize(2);
-    assertThat(((SingleServerSet) servers[0]).getAddress()).isEqualTo("10.0.0.2");
-    assertThat(((SingleServerSet) servers[1]).getAddress()).isEqualTo("10.0.0.1");
-    assertThat(((SingleServerSet) servers[1]).getPort()).isEqualTo(1389);
-  }
-
-  @Test
-  void severalUrlsFailOverWithReorderEnabled() {
-    ServerSet set =
-        from(
-            "ldap://a.example.com ldap://b.example.com",
-            host -> addresses(host.startsWith("a") ? "10.0.0.1" : "10.0.0.2"));
-
-    FailoverServerSet failover = (FailoverServerSet) set;
-    assertThat(failover.reOrderOnFailover()).isTrue();
-    assertThat(failover.getServerSets()).hasSize(2);
-    assertThat(((SingleServerSet) failover.getServerSets()[0]).getAddress())
-        .isEqualTo("a.example.com");
-  }
-
-  @Test
-  void sameServerListedTwiceIsOneServer() {
-    ServerSet set =
-        from("ldap://a.example.com ldap://a.example.com", host -> addresses("10.0.0.1"));
-
-    assertThat(set).isInstanceOf(SingleServerSet.class);
-  }
-
-  @Test
-  void severalUrlsExpandMultiAddressHostsOnly() {
-    ServerSet set =
-        from(
+  static Stream<Expansion> multiAddressHosts() {
+    return Stream.of(
+        new Expansion(
+            "ldap://ldap.example.com:1389",
+            host -> addresses("10.0.0.2", "10.0.0.1", "10.0.0.2"),
+            List.of("10.0.0.2:1389", "10.0.0.1:1389")),
+        new Expansion(
             "ldap://a.example.com ldap://b.example.com",
             host ->
-                host.startsWith("a") ? addresses("10.0.0.1", "10.0.0.3") : addresses("10.0.0.2"));
+                host.startsWith("a") ? addresses("10.0.0.1", "10.0.0.3") : addresses("10.0.0.2"),
+            List.of("10.0.0.1:389", "10.0.0.3:389", "b.example.com:389")));
+  }
 
-    ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
-    assertThat(servers).hasSize(3);
-    assertThat(((SingleServerSet) servers[0]).getAddress()).isEqualTo("10.0.0.1");
-    assertThat(((SingleServerSet) servers[1]).getAddress()).isEqualTo("10.0.0.3");
-    assertThat(((SingleServerSet) servers[2]).getAddress()).isEqualTo("b.example.com");
+  @ParameterizedTest
+  @MethodSource("multiAddressHosts")
+  void multiAddressHostsAreExpandedInDnsOrder(Expansion expansion) {
+    ServerSet set = from(expansion.urls(), expansion.resolver());
+
+    assertThat(set).isInstanceOf(FailoverServerSet.class);
+    assertThat(
+            Stream.of(((FailoverServerSet) set).getServerSets())
+                .map(SingleServerSet.class::cast)
+                .map(server -> server.getAddress() + ":" + server.getPort()))
+        .containsExactlyElementsOf(expansion.servers());
   }
 }

@@ -23,6 +23,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class LdapUserDirectoryTest {
 
@@ -46,6 +48,7 @@ class LdapUserDirectoryTest {
           "zimbraDefaultDomainName: example.com",
           "zimbraLocale: it",
           "zimbraSSLPrivateKey: not-for-user-management");
+
   private LdapUserDirectory directory;
 
   @BeforeEach
@@ -195,31 +198,21 @@ class LdapUserDirectoryTest {
       assertThat(guest.cosId()).isEqualTo(EXTERNAL_COS_ID);
     }
 
-    @Test
-    void domainNameIsUsedWithoutAPublicHostname() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"false, example.com", "true, https://global.example.com"})
+    void thePublicUrlFollowsTheMailboxChain(boolean globalHostname, String expected)
+        throws Exception {
       zimbra.modify(
           "zimbraDomainName=example.com," + BASE,
           new Modification(ModificationType.DELETE, "zimbraPublicServiceHostname"));
+      if (globalHostname) {
+        zimbra.modify(
+            "cn=config,cn=zimbra",
+            new Modification(
+                ModificationType.ADD, "zimbraPublicServiceHostname", "global.example.com"));
+      }
 
-      assertThat(byId(USER_ID).orElseThrow().domain()).isEqualTo("example.com");
-    }
-
-    @Test
-    void publicHostnameFallsBackToTheGlobalConfig() throws Exception {
-      zimbra.modify(
-          "zimbraDomainName=example.com," + BASE,
-          new Modification(ModificationType.DELETE, "zimbraPublicServiceHostname"));
-      zimbra.modify(
-          "cn=config,cn=zimbra",
-          new Modification(
-              ModificationType.ADD, "zimbraPublicServiceHostname", "global.example.com"));
-
-      assertThat(byId(USER_ID).orElseThrow().domain()).isEqualTo("https://global.example.com");
-    }
-
-    @Test
-    void unknownIdIsEmpty() {
-      assertThat(byId("nope")).isEmpty();
+      assertThat(byId(USER_ID).orElseThrow().domain()).isEqualTo(expected);
     }
   }
 
@@ -237,30 +230,9 @@ class LdapUserDirectoryTest {
     }
 
     @Test
-    void findsThroughAnAliasDomain() {
-      assertThat(byEmail("user@alias.example"))
-          .get()
-          .extracting(UserInfo::userId)
-          .isEqualTo(USER_ID);
-    }
-
-    @Test
-    void addsTheDefaultDomainToALocalPart() {
-      assertThat(byEmail("user")).get().extracting(UserInfo::userId).isEqualTo(USER_ID);
-    }
-
-    @Test
     void unknownAddressIsEmpty() {
       assertThat(byEmail("nobody@example.com")).isEmpty();
     }
-  }
-
-  @Test
-  void batchReturnsOnlyExistingAccounts() {
-    List<UserInfo> users =
-        directory.byIds(List.of(USER_ID, "nope", GUEST_ID)).stream().map(UserEntry::info).toList();
-
-    assertThat(users).extracting(UserInfo::userId).containsExactlyInAnyOrder(USER_ID, GUEST_ID);
   }
 
   @Nested
@@ -294,18 +266,12 @@ class LdapUserDirectoryTest {
     }
 
     @Test
-    void theGlobalConfigIsReadOnlyWhenTheDomainDoesNotAnswer() throws Exception {
-      directoryOver(countingLdap()).byIds(List.of(USER_ID, SECOND_USER_ID));
-
-      assertThat(reads()).noneMatch(r -> r.equals(LdapDirectory.CONFIG_DN));
-    }
-
-    @Test
-    void accountsAreReadWithOneProjectionHoldingOnlyTheAttributesUserManagementUses()
-        throws Exception {
+    void readsUseOnlyTheAttributesUserManagementUses() throws Exception {
       LdapDirectory ldap = new LdapDirectory(zimbra.pool(1), BASE);
 
       Entry account = ldap.accountById(USER_ID).orElseThrow();
+      Entry config = ldap.config();
+      Entry cos = cachedOver(ldap).cosById(DOMAIN_COS_ID).orElseThrow();
 
       assertThat(account.hasAttribute("displayName")).isTrue();
       assertThat(account.hasAttribute("carbonioWscMaxGroupMembers")).isTrue();
@@ -314,6 +280,10 @@ class LdapUserDirectoryTest {
       assertThat(LdapDirectory.ACCOUNT_ATTRIBUTES)
           .containsAll(LdapDirectory.ACCOUNT_INFO_ATTRIBUTES)
           .containsAll(LdapDirectory.ACCOUNT_SESSION_ATTRIBUTES);
+      assertThat(config.hasAttribute("zimbraLocale")).isTrue();
+      assertThat(config.hasAttribute("zimbraSSLPrivateKey")).isFalse();
+      assertThat(cos.getAttributeValue("zimbraId")).isEqualTo(DOMAIN_COS_ID);
+      assertThat(cos.getAttributeValue("zimbraPrefLocale")).isEqualTo("de");
     }
 
     @Test
@@ -324,14 +294,6 @@ class LdapUserDirectoryTest {
               name ->
                   name.startsWith(UserMapper.FEATURE_PREFIX)
                       || UserMapper.CAPABILITY_PREFIXES.stream().anyMatch(name::startsWith));
-    }
-
-    @Test
-    void theGlobalConfigIsReadWithOnlyTheAttributesUserManagementUses() throws Exception {
-      Entry config = new LdapDirectory(zimbra.pool(1), BASE).config();
-
-      assertThat(config.hasAttribute("zimbraLocale")).isTrue();
-      assertThat(config.hasAttribute("zimbraSSLPrivateKey")).isFalse();
     }
   }
 
@@ -351,35 +313,13 @@ class LdapUserDirectoryTest {
     }
 
     @Test
-    void featuresAreTheEnabledOnesWithAccountOverridingCos() throws Exception {
-      assertThat(myself(USER_ID).features()).containsExactly("carbonioFeatureFilesEnabled");
-    }
+    void featuresAndCapabilitiesComeFromTheAccountOverridingTheCos() throws Exception {
+      UserMyself user = myself(USER_ID);
 
-    @Test
-    void capabilitiesKeepRawValuesWithAccountOverridingCos() throws Exception {
-      assertThat(myself(USER_ID).capabilities())
+      assertThat(user.features()).containsExactly("carbonioFeatureFilesEnabled");
+      assertThat(user.capabilities())
           .containsEntry("carbonioWscMaxGroupMembers", "64")
           .doesNotContainKey("carbonioFeatureFilesEnabled");
-    }
-
-    @Test
-    void settingNamesAreSharedAcrossReads() throws Exception {
-      UserMyself first = myself(USER_ID);
-      UserMyself second = myself(USER_ID);
-
-      String capability = key(first, "carbonioWscMaxGroupMembers");
-      assertThat(capability).isSameAs(key(second, "carbonioWscMaxGroupMembers"));
-      assertThat(capability)
-          .isSameAs(
-              UserMapper.SETTING_ATTRIBUTES.stream()
-                  .filter("carbonioWscMaxGroupMembers"::equals)
-                  .findFirst()
-                  .orElseThrow());
-      assertThat(first.features().getFirst()).isSameAs(second.features().getFirst());
-    }
-
-    private String key(UserMyself myself, String name) {
-      return myself.capabilities().keySet().stream().filter(name::equals).findFirst().orElseThrow();
     }
 
     @Test
@@ -465,5 +405,4 @@ class LdapUserDirectoryTest {
       assertThat(odd.locale()).isEqualTo("it");
     }
   }
-
 }

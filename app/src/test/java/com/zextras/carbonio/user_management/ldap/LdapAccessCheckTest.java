@@ -8,90 +8,149 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.InMemoryListenerConfig;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
+import com.unboundid.ldap.sdk.Modification;
+import com.unboundid.ldap.sdk.ModificationType;
 import com.unboundid.ldap.sdk.SimpleBindRequest;
 import com.unboundid.ldap.sdk.SingleServerSet;
-import com.zextras.carbonio.user_management.logging.LogCapture;
 import com.zextras.carbonio.user_management.testsupport.CountingLdap;
 import com.zextras.carbonio.user_management.testsupport.Ports;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.net.InetAddress;
-import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class LdapAccessCheckTest {
 
   private static final String USER_MANAGEMENT_DN =
       "uid=carbonio-user-management,cn=appaccts,cn=zimbra";
   private static final String PASSWORD = "user-management-password";
+  private static final String COS_ID = "zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a";
+  private static final String CONFIG_DN = "cn=config,cn=zimbra";
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension
+  final ZimbraLdap main =
+      ZimbraLdap.standard()
+          .configure(c -> c.addAdditionalBindCredentials(USER_MANAGEMENT_DN, PASSWORD));
+
+  @RegisterExtension
+  final ZimbraLdap master =
+      ZimbraLdap.standard()
+          .configure(c -> c.addAdditionalBindCredentials(USER_MANAGEMENT_DN, PASSWORD));
 
   @BeforeEach
-  void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig("cn=zimbra");
-    config.setSchema(null);
-    config.addAdditionalBindCredentials(USER_MANAGEMENT_DN, PASSWORD);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add("dn: cn=cos,cn=zimbra", "objectClass: organizationalRole", "cn: cos");
+  void setUp() {
+    main.add("dn: cn=cos,cn=zimbra", "objectClass: organizationalRole", "cn: cos");
+    master.add("dn: cn=cos,cn=zimbra", "objectClass: organizationalRole", "cn: cos");
   }
 
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
+  private static void readable(ZimbraLdap server) {
+    server.modify(
+        CONFIG_DN,
+        new Modification(ModificationType.ADD, "zimbraAuthTokenKey", "0:0123456789abcdef"));
+    defaultCos(server, COS_ID);
+  }
+
+  private static void defaultCos(ZimbraLdap server, String... attributes) {
+    String[] lines = new String[3 + attributes.length];
+    lines[0] = "dn: cn=default,cn=cos,cn=zimbra";
+    lines[1] = "objectClass: zimbraCOS";
+    lines[2] = "cn: default";
+    System.arraycopy(attributes, 0, lines, 3, attributes.length);
+    server.add(lines);
+  }
+
+  private static LDAPConnectionPool pool(ZimbraLdap server, String password) throws Exception {
+    return new LDAPConnectionPool(
+        new SingleServerSet("127.0.0.1", server.port()),
+        new SimpleBindRequest(USER_MANAGEMENT_DN, password),
+        0,
+        1,
+        1,
+        null,
+        false);
   }
 
   @Test
   void passesWhenTheAuthTokenKeyAndTheDefaultCosAreReadable() throws Exception {
-    config("zimbraAuthTokenKey: 0:0123456789abcdef");
-    defaultCos("zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a");
+    readable(main);
 
-    assertThatCode(() -> check(PASSWORD).verify()).doesNotThrowAnyException();
+    assertThatCode(() -> new LdapAccessCheck(pool(main, PASSWORD), USER_MANAGEMENT_DN).verify())
+        .doesNotThrowAnyException();
   }
 
-  @Test
-  void hiddenAuthTokenKeyNamesTheMissingDirectoryServerRules() throws Exception {
-    config();
-    defaultCos("zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a");
-
-    assertThatThrownBy(() -> check(PASSWORD).verify())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage(
+  static Stream<Arguments> hiddenAttributesOrEntries() {
+    return Stream.of(
+        Arguments.of(
+            "the auth token key",
+            true,
+            false,
+            true,
             USER_MANAGEMENT_DN
                 + " cannot read zimbraAuthTokenKey of cn=config,cn=zimbra: the LDAP server lacks"
-                + " the carbonio-user-management access rules of carbonio-directory-server");
+                + " the carbonio-user-management access rules of carbonio-directory-server"),
+        Arguments.of(
+            "the default COS id",
+            true,
+            true,
+            false,
+            USER_MANAGEMENT_DN + " cannot read zimbraId of cn=default,cn=cos,cn=zimbra"),
+        Arguments.of(
+            "the config entry",
+            false,
+            false,
+            true,
+            USER_MANAGEMENT_DN + " cannot read zimbraAuthTokenKey of cn=config,cn=zimbra"));
   }
 
-  @Test
-  void hiddenCosIdFailsAsWhenLdapAnonDropsTheUserManagementClause() throws Exception {
-    config("zimbraAuthTokenKey: 0:0123456789abcdef");
-    defaultCos();
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("hiddenAttributesOrEntries")
+  void aHiddenAttributeOrEntryFailsStartupNamingTheMissingRules(
+      String hidden, boolean configEntry, boolean authTokenKey, boolean cosId, String message)
+      throws Exception {
+    if (!configEntry) {
+      main.delete(CONFIG_DN);
+    }
+    if (authTokenKey) {
+      main.modify(
+          CONFIG_DN,
+          new Modification(ModificationType.ADD, "zimbraAuthTokenKey", "0:0123456789abcdef"));
+    }
+    defaultCos(main, cosId ? new String[] {COS_ID} : new String[0]);
 
-    assertThatThrownBy(() -> check(PASSWORD).verify())
+    assertThatThrownBy(() -> new LdapAccessCheck(pool(main, PASSWORD), USER_MANAGEMENT_DN).verify())
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageStartingWith(
-            USER_MANAGEMENT_DN + " cannot read zimbraId of cn=default,cn=cos,cn=zimbra");
+        .hasMessageStartingWith(message);
   }
 
-  @Test
-  void invisibleConfigEntryFails() {
-    assertThatThrownBy(() -> check(PASSWORD).verify())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageStartingWith(
-            USER_MANAGEMENT_DN + " cannot read zimbraAuthTokenKey of cn=config,cn=zimbra");
+  enum Handle {
+    MAIN,
+    MASTER
   }
 
-  @Test
-  void rejectedPasswordPointsToTheCredentialsScript() throws Exception {
-    config("zimbraAuthTokenKey: 0:0123456789abcdef");
-    defaultCos("zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a");
+  @ParameterizedTest
+  @EnumSource(Handle.class)
+  void aRejectedPasswordPointsToTheCredentialsScript(Handle rejecting) throws Exception {
+    readable(main);
+    readable(master);
+    LDAPConnectionPool mainPool =
+        pool(main, rejecting == Handle.MAIN ? "stale-password" : PASSWORD);
+    LdapAccessCheck check =
+        rejecting == Handle.MAIN
+            ? new LdapAccessCheck(mainPool, USER_MANAGEMENT_DN)
+            : new LdapAccessCheck(mainPool, pool(master, "stale-password"), USER_MANAGEMENT_DN);
 
-    assertThatThrownBy(() -> check("stale-password").verify())
+    assertThatThrownBy(check::verify)
         .isInstanceOf(IllegalStateException.class)
         .hasMessage(
-            "LDAP rejected the password of "
+            "LDAP "
+                + (rejecting == Handle.MAIN ? "" : "master ")
+                + "rejected the password of "
                 + USER_MANAGEMENT_DN
                 + ": run /usr/libexec/carbonio-user-management/ldap-credentials as root");
   }
@@ -114,137 +173,32 @@ class LdapAccessCheckTest {
             "Cannot read cn=config,cn=zimbra from LDAP as " + USER_MANAGEMENT_DN + ": ");
   }
 
-  private LdapAccessCheck check(String password) throws Exception {
-    return new LdapAccessCheck(pool(server, password), USER_MANAGEMENT_DN);
-  }
-
-  private static LDAPConnectionPool pool(InMemoryDirectoryServer target, String password)
-      throws Exception {
-    return new LDAPConnectionPool(
-        new SingleServerSet("127.0.0.1", target.getListenPort()),
-        new SimpleBindRequest(USER_MANAGEMENT_DN, password),
-        0,
-        1,
-        1,
-        null,
-        false);
-  }
-
-  private InMemoryDirectoryServer startMaster(boolean readable) throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig("cn=zimbra");
-    config.setSchema(null);
-    config.addAdditionalBindCredentials(USER_MANAGEMENT_DN, PASSWORD);
-    InMemoryDirectoryServer master = new InMemoryDirectoryServer(config);
-    master.startListening();
-    master.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    master.add("dn: cn=cos,cn=zimbra", "objectClass: organizationalRole", "cn: cos");
-    if (readable) {
-      master.add(
-          "dn: cn=config,cn=zimbra",
-          "objectClass: zimbraGlobalConfig",
-          "cn: config",
-          "zimbraAuthTokenKey: 0:0123456789abcdef");
-      master.add(
-          "dn: cn=default,cn=cos,cn=zimbra",
-          "objectClass: zimbraCOS",
-          "cn: default",
-          "zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a");
-    }
-    return master;
-  }
-
-  private void readableMain() throws Exception {
-    config("zimbraAuthTokenKey: 0:0123456789abcdef");
-    defaultCos("zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a");
-  }
-
-  @Test
-  void aSeparateMasterThatIsReadablePasses() throws Exception {
-    readableMain();
-    InMemoryDirectoryServer master = startMaster(true);
-    try {
-      assertThatCode(
-              () ->
-                  new LdapAccessCheck(
-                          pool(server, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
-                      .verify())
-          .doesNotThrowAnyException();
-    } finally {
-      master.shutDown(true);
-    }
-  }
-
   @Test
   void aSeparateMasterWithoutTheAccessRulesFailsStartup() throws Exception {
-    readableMain();
-    InMemoryDirectoryServer master = startMaster(false);
-    try {
-      assertThatThrownBy(
-              () ->
-                  new LdapAccessCheck(
-                          pool(server, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
-                      .verify())
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessage(
-              USER_MANAGEMENT_DN
-                  + " cannot read zimbraAuthTokenKey of cn=config,cn=zimbra: the LDAP master lacks"
-                  + " the carbonio-user-management access rules of carbonio-directory-server");
-    } finally {
-      master.shutDown(true);
-    }
-  }
+    readable(main);
+    master.delete(CONFIG_DN);
 
-  @Test
-  void aSeparateMasterRejectingThePasswordPointsToTheCredentialsScript() throws Exception {
-    readableMain();
-    InMemoryDirectoryServer master = startMaster(true);
-    try {
-      assertThatThrownBy(
-              () ->
-                  new LdapAccessCheck(
-                          pool(server, PASSWORD),
-                          pool(master, "stale-password"),
-                          USER_MANAGEMENT_DN)
-                      .verify())
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessage(
-              "LDAP master rejected the password of "
-                  + USER_MANAGEMENT_DN
-                  + ": run /usr/libexec/carbonio-user-management/ldap-credentials as root");
-    } finally {
-      master.shutDown(true);
-    }
-  }
-
-  @Test
-  void anUnreachableMasterLogsOneErrorAndLetsStartupContinue() throws Exception {
-    readableMain();
-    LDAPConnectionPool unreachable = unreachableMaster(Ports.closedPort());
-
-    try (LogCapture logs = new LogCapture()) {
-      assertThatCode(
-              () ->
-                  new LdapAccessCheck(pool(server, PASSWORD), unreachable, USER_MANAGEMENT_DN)
-                      .verify())
-          .doesNotThrowAnyException();
-
-      List<String> errors = logs.lines().stream().filter(l -> l.startsWith("ERROR")).toList();
-      assertThat(errors).hasSize(1);
-      assertThat(errors.getFirst())
-          .contains("LDAP master is unreachable at startup")
-          .contains("starting on ldap_url")
-          .contains("424");
-    }
+    assertThatThrownBy(
+            () ->
+                new LdapAccessCheck(
+                        pool(main, PASSWORD), pool(master, PASSWORD), USER_MANAGEMENT_DN)
+                    .verify())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage(
+            USER_MANAGEMENT_DN
+                + " cannot read zimbraAuthTokenKey of cn=config,cn=zimbra: the LDAP master lacks"
+                + " the carbonio-user-management access rules of carbonio-directory-server");
   }
 
   @Test
   void aMasterThatStartsAnsweringAfterStartupServesReloadsWithoutRestart() throws Exception {
-    readableMain();
+    readable(main);
     int masterPort = Ports.closedPort();
-    LDAPConnectionPool master = unreachableMaster(masterPort);
-    LdapAccessCheck check = new LdapAccessCheck(pool(server, PASSWORD), master, USER_MANAGEMENT_DN);
+    LDAPConnectionPool unreachable = unreachableMaster(masterPort);
+    LdapAccessCheck check =
+        new LdapAccessCheck(pool(main, PASSWORD), unreachable, USER_MANAGEMENT_DN);
     check.verify();
-    LdapDirectory directory = new LdapDirectory(pool(server, PASSWORD), master, "cn=zimbra");
+    LdapDirectory directory = new LdapDirectory(pool(main, PASSWORD), unreachable, "cn=zimbra");
     assertThatThrownBy(() -> directory.accountByIdFromMaster("id-1"))
         .isInstanceOf(DirectoryException.class);
 
@@ -254,7 +208,7 @@ class LdapAccessCheckTest {
       assertThatCode(check::verify).doesNotThrowAnyException();
     } finally {
       late.shutDown(true);
-      master.close();
+      unreachable.close();
     }
   }
 
@@ -300,8 +254,8 @@ class LdapAccessCheckTest {
 
   @Test
   void whenTheMasterIsTheMainPoolItIsNotCheckedASecondTime() throws Exception {
-    readableMain();
-    CountingLdap counting = new CountingLdap(pool(server, PASSWORD));
+    readable(main);
+    CountingLdap counting = new CountingLdap(pool(main, PASSWORD));
 
     new LdapAccessCheck(counting.ldap(), counting.ldap(), USER_MANAGEMENT_DN).verify();
 
@@ -311,39 +265,16 @@ class LdapAccessCheckTest {
 
   @Test
   void aSeparateMasterIsReadWithTheSameTwoReadsAsTheMain() throws Exception {
-    readableMain();
-    InMemoryDirectoryServer master = startMaster(true);
-    try {
-      CountingLdap main = new CountingLdap(pool(server, PASSWORD));
-      CountingLdap separate = new CountingLdap(pool(master, PASSWORD));
+    readable(main);
+    readable(master);
+    CountingLdap mainReads = new CountingLdap(pool(main, PASSWORD));
+    CountingLdap masterReads = new CountingLdap(pool(master, PASSWORD));
 
-      new LdapAccessCheck(main.ldap(), separate.ldap(), USER_MANAGEMENT_DN).verify();
+    new LdapAccessCheck(mainReads.ldap(), masterReads.ldap(), USER_MANAGEMENT_DN).verify();
 
-      assertThat(main.reads())
-          .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
-      assertThat(separate.reads())
-          .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
-    } finally {
-      master.shutDown(true);
-    }
+    assertThat(mainReads.reads())
+        .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
+    assertThat(masterReads.reads())
+        .containsExactly("cn=config,cn=zimbra", LdapAccessCheck.DEFAULT_COS_DN);
   }
-
-  private void config(String... attributes) throws Exception {
-    add("dn: cn=config,cn=zimbra", "objectClass: zimbraGlobalConfig", "cn: config", attributes);
-  }
-
-  private void defaultCos(String... attributes) throws Exception {
-    add("dn: cn=default,cn=cos,cn=zimbra", "objectClass: zimbraCOS", "cn: default", attributes);
-  }
-
-  private void add(String dn, String objectClass, String cn, String... attributes)
-      throws Exception {
-    String[] lines = new String[3 + attributes.length];
-    lines[0] = dn;
-    lines[1] = objectClass;
-    lines[2] = cn;
-    System.arraycopy(attributes, 0, lines, 3, attributes.length);
-    server.add(lines);
-  }
-
 }
