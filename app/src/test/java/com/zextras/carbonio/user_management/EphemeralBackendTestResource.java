@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 Zextras <https://www.zextras.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.zextras.carbonio.user_management;
+
+import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
+import java.util.Map;
+
+/** Sets zimbraEphemeralBackendURL on the shared LDAP before the application starts. */
+public abstract class EphemeralBackendTestResource implements QuarkusTestResourceLifecycleManager {
+
+  abstract String url();
+
+  @Override
+  public Map<String, String> start() {
+    new MailboxStackTestResource().start();
+    MailboxStackTestResource.setGlobalConfig("zimbraEphemeralBackendURL", url());
+    return Map.of();
+  }
+
+  @Override
+  public void stop() {
+    MailboxStackTestResource.setGlobalConfig("zimbraEphemeralBackendURL", null);
+  }
+
+  public static class MailboxRedis extends EphemeralBackendTestResource {
+    @Override
+    String url() {
+      return MailboxRedisStack.start();
+    }
+
+    @Override
+    public Map<String, String> start() {
+      Map<String, String> config = super.start();
+      MailboxStackTestResource.mailboxExec("zmprov fc config");
+      return config;
+    }
+
+    @Override
+    public void stop() {
+      super.stop();
+      MailboxStackTestResource.mailboxExec("zmprov fc config");
+    }
+  }
+}

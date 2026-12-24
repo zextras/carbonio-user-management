@@ -5,18 +5,25 @@
 package com.zextras.carbonio.user_management.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
+import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
+import com.zextras.carbonio.user_management.logging.LogCapture;
 import com.zextras.carbonio.user_management.record.UserInfo;
-import com.zextras.mailbox.client.internal.AccountInfo;
-import com.zextras.mailbox.client.internal.AccountStatus;
-import com.zextras.mailbox.client.internal.MailboxInternalApiClient;
-import java.util.Map;
+import com.zextras.carbonio.user_management.rest.UserResource;
+import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
+import com.zextras.carbonio.user_management.testsupport.Concurrency;
+import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -24,53 +31,42 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Tests for the request coalescing behavior in UserService. Concurrent calls for the same key
- * should result in a single API call.
+ * should result in a single directory call.
  */
 class UserServiceCoalesceTest {
 
-  private MailboxInternalApiClient internalClient;
+  @RegisterExtension final Concurrency concurrency = new Concurrency();
+
+  private UserDirectory directory;
   private UserInfoCache userInfoCache;
   private UserMyselfCache userMyselfCache;
   private UserService userService;
 
   @BeforeEach
   void setUp() {
-    internalClient = mock(MailboxInternalApiClient.class);
+    directory = mock(UserDirectory.class);
+    when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
     userInfoCache = mock(UserInfoCache.class);
     userMyselfCache = mock(UserMyselfCache.class);
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
     when(userMyselfCache.isCacheEnabled()).thenReturn(true);
     userService =
-        new UserService(
-            internalClient,
-            userInfoCache,
-            userMyselfCache,
-            org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+        new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
   }
 
-  private AccountInfo accountInfo(String userId, String email) {
-    return new AccountInfo(
-        userId,
-        email,
-        "Test User",
-        "cos-1",
-        "dom-1",
-        "example.com",
-        AccountStatus.active,
-        false,
-        false,
-        false,
-        "en",
-        Map.of(),
-        Map.of(),
-        null);
+  private UserInfo userInfo(String userId, String email) {
+    return new UserInfo(
+        userId, email, "Test User", "example.com", "ACTIVE", "INTERNAL", "cos-1", "dom-1", false);
   }
 
   @Test
-  void concurrentGetUserByIdCallsCoalesceIntoSingleApiCall() throws Exception {
+  void concurrentGetUserByIdCallsCoalesceIntoSingleDirectoryCall() throws Exception {
     // Cache miss
     when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
 
@@ -78,31 +74,31 @@ class UserServiceCoalesceTest {
     CountDownLatch apiProceed = new CountDownLatch(1);
     AtomicInteger apiCallCount = new AtomicInteger(0);
 
-    AccountInfo response = accountInfo("user-1", "u@x.com");
-    when(internalClient.getAccountInfo("user-1"))
+    UserInfo response = userInfo("user-1", "u@x.com");
+    when(directory.byId("user-1"))
         .thenAnswer(
             inv -> {
               apiCallCount.incrementAndGet();
               apiStarted.countDown();
               apiProceed.await(10, TimeUnit.SECONDS);
-              return response;
+              return Optional.of(new UserEntry(response, List.of(), Duration.ofMinutes(15)));
             });
 
     // Launch first call
     CompletableFuture<Optional<UserInfo>> call1 =
-        CompletableFuture.supplyAsync(() -> userService.getUserById("user-1"));
+        concurrency.onThread(() -> userService.getUserById("user-1"));
 
-    // Wait for API to be entered by first call
-    assertThat(apiStarted.await(10, TimeUnit.SECONDS)).isTrue();
+    // Wait for the directory to be entered by first call
+    Concurrency.await(apiStarted);
 
     // Launch second call — should coalesce with the first
     CompletableFuture<Optional<UserInfo>> call2 =
-        CompletableFuture.supplyAsync(() -> userService.getUserById("user-1"));
+        concurrency.onThread(() -> userService.getUserById("user-1"));
 
     // Give call2 time to reach coalesce and find existing inflight future
-    Thread.sleep(200);
+    concurrency.awaitBlocked(2);
 
-    // Release API
+    // Release the directory
     apiProceed.countDown();
 
     // Both calls should complete with a result
@@ -114,37 +110,128 @@ class UserServiceCoalesceTest {
     assertThat(result1.get().userId()).isEqualTo("user-1");
     assertThat(result2.get().userId()).isEqualTo("user-1");
 
-    // API should have been called exactly once
+    // Directory should have been called exactly once
     assertThat(apiCallCount.get()).isEqualTo(1);
   }
 
+  private static Optional<Object> blockUntil(CountDownLatch started, CountDownLatch release)
+      throws InterruptedException {
+    started.countDown();
+    release.await(10, TimeUnit.SECONDS);
+    return Optional.empty();
+  }
+
+  private UserService serviceWithBudget(long millis) {
+    return new UserService(directory, userInfoCache, userMyselfCache, Duration.ofMillis(millis));
+  }
+
   @Test
-  void differentUserIdsDontCoalesce() throws Exception {
-    // Cache miss for both
+  void aWaiterNeverRunsTheLoaderWhenTheLeaderIsSlow() throws Exception {
+    UserService service = serviceWithBudget(300);
     when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-    when(userInfoCache.getByUserId("user-2")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger loads = new AtomicInteger();
+    when(directory.byId("user-1"))
+        .thenAnswer(
+            inv -> {
+              loads.incrementAndGet();
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              return Optional.of(
+                  new UserEntry(userInfo("user-1", "u@x.com"), List.of(), Duration.ofMinutes(15)));
+            });
 
-    AccountInfo response1 = accountInfo("user-1", "u1@x.com");
-    AccountInfo response2 = accountInfo("user-2", "u2@x.com");
+    CompletableFuture<Optional<UserInfo>> leader =
+        concurrency.onThread(() -> service.getUserById("user-1"));
+    Concurrency.await(leaderStarted);
 
-    AtomicInteger callCount = new AtomicInteger(0);
-    when(internalClient.getAccountInfo("user-1")).thenReturn(response1);
-    when(internalClient.getAccountInfo("user-2")).thenReturn(response2);
+    assertThatThrownBy(() -> service.getUserById("user-1")).isInstanceOf(DirectoryException.class);
+    assertThatThrownBy(() -> service.getUserById("user-1")).isInstanceOf(DirectoryException.class);
+    release.countDown();
+    leader.get(10, TimeUnit.SECONDS);
 
-    // Launch both calls in parallel
-    CompletableFuture<Optional<UserInfo>> call1 =
-        CompletableFuture.supplyAsync(() -> userService.getUserById("user-1"));
-    CompletableFuture<Optional<UserInfo>> call2 =
-        CompletableFuture.supplyAsync(() -> userService.getUserById("user-2"));
+    assertThat(loads.get()).isEqualTo(1);
+  }
 
-    Optional<UserInfo> result1 = call1.get(10, TimeUnit.SECONDS);
-    Optional<UserInfo> result2 = call2.get(10, TimeUnit.SECONDS);
+  @Test
+  void aWaiterGetsTheFailureOfTheLeader() throws Exception {
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byId("user-1"))
+        .thenAnswer(
+            inv -> {
+              leaderStarted.countDown();
+              release.await(10, TimeUnit.SECONDS);
+              throw new DirectoryException("ldap down", null);
+            });
 
-    assertThat(result1).isPresent();
-    assertThat(result2).isPresent();
+    CompletableFuture<Optional<UserInfo>> leader =
+        concurrency.onThread(() -> userService.getUserById("user-1"));
+    Concurrency.await(leaderStarted);
+    CompletableFuture<Optional<UserInfo>> waiter =
+        concurrency.onThread(() -> userService.getUserById("user-1"));
+    concurrency.awaitBlocked(2);
+    release.countDown();
 
-    // Both should have made independent API calls
-    verify(internalClient, times(1)).getAccountInfo("user-1");
-    verify(internalClient, times(1)).getAccountInfo("user-2");
+    assertThatThrownBy(() -> leader.get(10, TimeUnit.SECONDS))
+        .hasCauseInstanceOf(DirectoryException.class);
+    assertThatThrownBy(() -> waiter.get(10, TimeUnit.SECONDS))
+        .hasCauseInstanceOf(DirectoryException.class);
+    verify(directory, times(1)).byId("user-1");
+  }
+
+  @Test
+  void theLeaderChecksTheCacheAgainBeforeLoading() {
+    UserInfo cached = userInfo("user-1", "u@x.com");
+    when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty(), Optional.of(cached));
+
+    Optional<UserInfo> result = userService.getUserById("user-1");
+
+    assertThat(result).contains(cached);
+    verify(directory, never()).byId(any());
+  }
+
+  enum Secret {
+    MYSELF,
+    EMAIL
+  }
+
+  @ParameterizedTest
+  @EnumSource(Secret.class)
+  void aWaiterTimeoutNeverCarriesTheTokenOrTheAddress(Secret secret) throws Exception {
+    boolean myself = secret == Secret.MYSELF;
+    String key = myself ? "ZX-SECRET-AUTH-TOKEN-0123456789abcdef" : "private.person@example.com";
+    String hidden = myself ? key : "private.person";
+    String message =
+        myself
+            ? "Timed out waiting for the in-flight load of myself"
+            : "Timed out waiting for the in-flight load of email";
+    UserService service = serviceWithBudget(200);
+    UserResource resource = new UserResource(service);
+    when(userMyselfCache.getByToken(key)).thenReturn(Optional.empty());
+    when(userInfoCache.getByEmail(key)).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byToken(key)).thenAnswer(inv -> blockUntil(leaderStarted, release));
+    when(directory.byEmail(key)).thenAnswer(inv -> blockUntil(leaderStarted, release));
+    Runnable load = myself ? () -> service.getUserMyself(key) : () -> service.getUserByEmail(key);
+    CompletableFuture<Void> leader = concurrency.onThread(load);
+    Concurrency.await(leaderStarted);
+
+    try (LogCapture logs = new LogCapture()) {
+      assertThatThrownBy(load::run).isInstanceOf(DirectoryException.class).hasMessage(message);
+      int status =
+          myself ? resource.getMyself(key).getStatus() : resource.getByEmail(key).getStatus();
+      assertThat(status).isEqualTo(424);
+
+      assertThat(logs.lines())
+          .anyMatch(line -> line.contains(message))
+          .noneMatch(line -> line.contains(hidden));
+    } finally {
+      release.countDown();
+      leader.get(10, TimeUnit.SECONDS);
+    }
   }
 }

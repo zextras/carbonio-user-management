@@ -7,11 +7,15 @@ package com.zextras.carbonio.user_management.rest;
 import static com.zextras.carbonio.user_management.UserManagementServiceConfig.MAX_BATCH_USER_IDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.zextras.carbonio.user_management.auth.TokenStoreUnavailableException;
+import com.zextras.carbonio.user_management.ldap.AmbiguousMatchException;
+import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.logging.LogCapture;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.rest.dto.MyselfDto;
@@ -21,10 +25,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.jboss.resteasy.reactive.RestResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class UserResourceTest {
 
@@ -69,9 +80,9 @@ class UserResourceTest {
               "it",
               List.of("carbonioFeatureFilesEnabled"),
               Map.of("carbonioWscMaxGroupMembers", "50"));
-      when(userService.getUserMyself("token-1", false)).thenReturn(Optional.of(myself));
+      when(userService.getUserMyself("token-1")).thenReturn(Optional.of(myself));
 
-      RestResponse<MyselfDto> response = resource.getMyself("token-1", false);
+      RestResponse<MyselfDto> response = resource.getMyself("token-1");
 
       assertThat(response.getStatus()).isEqualTo(200);
       MyselfDto dto = response.getEntity();
@@ -86,96 +97,9 @@ class UserResourceTest {
 
     @Test
     void returns401WhenTokenInvalid() {
-      when(userService.getUserMyself("token-1", false)).thenReturn(Optional.empty());
+      when(userService.getUserMyself("token-1")).thenReturn(Optional.empty());
 
-      RestResponse<MyselfDto> response = resource.getMyself("token-1", false);
-
-      assertThat(response.getStatus()).isEqualTo(401);
-    }
-
-    @Test
-    void returns401WhenCookieTokenMissing() {
-      RestResponse<MyselfDto> response = resource.getMyself(null, false);
-
-      assertThat(response.getStatus()).isEqualTo(401);
-      verifyNoInteractions(userService);
-    }
-
-    @Test
-    void returns401WhenCookieTokenEmpty() {
-      RestResponse<MyselfDto> response = resource.getMyself("", false);
-
-      assertThat(response.getStatus()).isEqualTo(401);
-      verifyNoInteractions(userService);
-    }
-
-    @Test
-    void returns401WhenCookieTokenBlank() {
-      RestResponse<MyselfDto> response = resource.getMyself("   ", false);
-
-      assertThat(response.getStatus()).isEqualTo(401);
-      verifyNoInteractions(userService);
-    }
-  }
-
-  /**
-   * {@code bypassCache} is the request-side opt out of the myself cache: the token is re-validated
-   * against mailbox instead of being answered from the cached entry.
-   */
-  @Nested
-  class GetMyselfBypassCacheTests {
-
-    private UserMyself myself() {
-      return new UserMyself(
-          "user-1",
-          "user@example.com",
-          "John Doe",
-          "example.com",
-          "ACTIVE",
-          "INTERNAL",
-          "cos-1",
-          "dom-1",
-          false,
-          "en",
-          List.of(),
-          Map.of());
-    }
-
-    @Test
-    void forwardsBypassToTheService() {
-      when(userService.getUserMyself("token-1", true)).thenReturn(Optional.of(myself()));
-
-      RestResponse<MyselfDto> response = resource.getMyself("token-1", true);
-
-      assertThat(response.getStatus()).isEqualTo(200);
-      verify(userService).getUserMyself("token-1", true);
-    }
-
-    @Test
-    void defaultsToNoBypassWhenParameterAbsent() {
-      // JAX-RS binds a missing @QueryParam boolean to false
-      when(userService.getUserMyself("token-1", false)).thenReturn(Optional.of(myself()));
-
-      resource.getMyself("token-1", false);
-
-      verify(userService).getUserMyself("token-1", false);
-    }
-
-    @Test
-    void stillReturns401WhenTokenMissingEvenWithBypass() {
-      RestResponse<MyselfDto> response = resource.getMyself(null, true);
-
-      assertThat(response.getStatus()).isEqualTo(401);
-      verifyNoInteractions(userService);
-    }
-
-    @Test
-    void returns401WhenBypassRevalidationFails() {
-      // A session revoked meanwhile: mailbox rejects the token, the stale cached entry must not
-      // be used as a fallback.
-      when(userService.getUserMyself("token-1", true)).thenReturn(Optional.empty());
-
-      RestResponse<MyselfDto> response = resource.getMyself("token-1", true);
+      RestResponse<MyselfDto> response = resource.getMyself("token-1");
 
       assertThat(response.getStatus()).isEqualTo(401);
     }
@@ -198,37 +122,16 @@ class UserResourceTest {
       assertThat(dto.domainId()).isEqualTo("dom-1");
       assertThat(dto.isGlobalAdmin()).isTrue();
     }
-
-    @Test
-    void returns404WhenUserNotFound() {
-      when(userService.getUserById("missing")).thenReturn(Optional.empty());
-
-      RestResponse<UserInfoDto> response = resource.getById("missing");
-
-      assertThat(response.getStatus()).isEqualTo(404);
-    }
   }
 
   @Nested
   class GetByEmailTests {
 
     @Test
-    void returnsOkWithUserInfoDto() {
-      when(userService.getUserByEmail("user@example.com"))
-          .thenReturn(Optional.of(sampleUserInfo()));
+    void returns404WhenEmailIsInvalid() {
+      when(userService.getUserByEmail(anyString())).thenThrow(new IllegalArgumentException("bad"));
 
-      RestResponse<UserInfoDto> response = resource.getByEmail("user@example.com");
-
-      assertThat(response.getStatus()).isEqualTo(200);
-      UserInfoDto dto = response.getEntity();
-      assertThat(dto.fullName()).isEqualTo("John Doe");
-    }
-
-    @Test
-    void returns404WhenUserNotFound() {
-      when(userService.getUserByEmail("nope@x.com")).thenReturn(Optional.empty());
-
-      RestResponse<UserInfoDto> response = resource.getByEmail("nope@x.com");
+      RestResponse<UserInfoDto> response = resource.getByEmail("not-an-email");
 
       assertThat(response.getStatus()).isEqualTo(404);
     }
@@ -254,46 +157,102 @@ class UserResourceTest {
       assertThat(dtos.get(0).userId()).isEqualTo("id-1");
       assertThat(dtos.get(1).status()).isEqualTo("CLOSED");
     }
+  }
 
-    @Test
-    void returnsEmptyList() {
-      when(userService.getUsers(anyList())).thenReturn(List.of());
+  enum Endpoint {
+    MYSELF,
+    ID,
+    EMAIL,
+    BATCH
+  }
 
-      RestResponse<List<UserInfoDto>> response = resource.getUsers(List.of("bad-id"));
+  enum LookedUp {
+    ID,
+    EMAIL
+  }
 
-      assertThat(response.getStatus()).isEqualTo(200);
-      List<UserInfoDto> dtos = response.getEntity();
-      assertThat(dtos).isEmpty();
+  static Stream<Arguments> aDependencyFailureMapsToItsStatus() {
+    return Stream.of(
+        Arguments.of(Endpoint.MYSELF, new DirectoryException("ldap down", null), 424),
+        Arguments.of(Endpoint.ID, new DirectoryException("ldap down", null), 424),
+        Arguments.of(Endpoint.EMAIL, new DirectoryException("ldap down", null), 424),
+        Arguments.of(Endpoint.BATCH, new DirectoryException("ldap down", null), 424),
+        Arguments.of(Endpoint.ID, new AmbiguousMatchException("two"), 500),
+        Arguments.of(
+            Endpoint.MYSELF,
+            new TokenStoreUnavailableException("Redis token store unavailable", null),
+            424));
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void aDependencyFailureMapsToItsStatus(Endpoint endpoint, RuntimeException failure, int status) {
+    when(userService.getUserMyself(anyString())).thenThrow(failure);
+    when(userService.getUserById(anyString())).thenThrow(failure);
+    when(userService.getUserByEmail(anyString())).thenThrow(failure);
+    when(userService.getUsers(anyList())).thenThrow(failure);
+    boolean tokenStoreOutage = failure instanceof TokenStoreUnavailableException;
+
+    try (LogCapture log = new LogCapture()) {
+      for (int i = 0; i < (tokenStoreOutage ? 3 : 1); i++) {
+        int actual =
+            switch (endpoint) {
+              case MYSELF -> resource.getMyself("tok").getStatus();
+              case ID -> resource.getById("user-1").getStatus();
+              case EMAIL -> resource.getByEmail("user@example.com").getStatus();
+              case BATCH -> resource.getUsers(List.of("id-1")).getStatus();
+            };
+        assertThat(actual).isEqualTo(status);
+      }
+      if (tokenStoreOutage) {
+        assertThat(log.lines()).noneMatch(line -> line.startsWith("ERROR"));
+        assertThat(log.lines()).noneMatch(line -> line.contains("tok "));
+      }
     }
+  }
 
-    @Test
-    void returns400WhenUserIdsNull() {
-      RestResponse<List<UserInfoDto>> response = resource.getUsers(null);
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = " ")
+  void aMissingEmptyOrBlankCookieIs401(String token) {
+    assertThat(resource.getMyself(token).getStatus()).isEqualTo(401);
+    verifyNoInteractions(userService);
+  }
 
-      assertThat(response.getStatus()).isEqualTo(400);
+  @ParameterizedTest
+  @EnumSource(LookedUp.class)
+  void anUnknownUserIs404(LookedUp lookedUp) {
+    when(userService.getUserById("missing")).thenReturn(Optional.empty());
+    when(userService.getUserByEmail("nope@x.com")).thenReturn(Optional.empty());
+
+    int status =
+        lookedUp == LookedUp.ID
+            ? resource.getById("missing").getStatus()
+            : resource.getByEmail("nope@x.com").getStatus();
+
+    assertThat(status).isEqualTo(404);
+  }
+
+  static Stream<Arguments> theBatchIsLimitedToMaxBatchUserIds() {
+    return Stream.of(
+        Arguments.of(null, 400),
+        Arguments.of(ids(MAX_BATCH_USER_IDS + 1), 400),
+        Arguments.of(ids(MAX_BATCH_USER_IDS), 200));
+  }
+
+  private static List<String> ids(int count) {
+    return IntStream.rangeClosed(1, count).mapToObj(i -> "id-" + i).toList();
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void theBatchIsLimitedToMaxBatchUserIds(List<String> ids, int status) {
+    when(userService.getUsers(anyList())).thenReturn(List.of());
+
+    assertThat(resource.getUsers(ids).getStatus()).isEqualTo(status);
+
+    if (status == 400) {
       verifyNoInteractions(userService);
-    }
-
-    @Test
-    void returns400WhenExceedingMaxBatch() {
-      List<String> ids =
-          IntStream.rangeClosed(1, MAX_BATCH_USER_IDS + 1).mapToObj(i -> "id-" + i).toList();
-
-      RestResponse<List<UserInfoDto>> response = resource.getUsers(ids);
-
-      assertThat(response.getStatus()).isEqualTo(400);
-      verifyNoInteractions(userService);
-    }
-
-    @Test
-    void accepts200WhenExactlyAtMaxBatch() {
-      List<String> ids =
-          IntStream.rangeClosed(1, MAX_BATCH_USER_IDS).mapToObj(i -> "id-" + i).toList();
-      when(userService.getUsers(anyList())).thenReturn(List.of());
-
-      RestResponse<List<UserInfoDto>> response = resource.getUsers(ids);
-
-      assertThat(response.getStatus()).isEqualTo(200);
     }
   }
 }

@@ -1,0 +1,150 @@
+package com.zextras.carbonio.user_management.ldap;
+
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_POOL_SIZE;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS;
+
+import com.unboundid.ldap.sdk.LDAPConnectionOptions;
+import com.unboundid.ldap.sdk.LDAPConnectionPool;
+import com.unboundid.ldap.sdk.LDAPException;
+import com.unboundid.ldap.sdk.PostConnectProcessor;
+import com.unboundid.ldap.sdk.SimpleBindRequest;
+import com.unboundid.ldap.sdk.StartTLSPostConnectProcessor;
+import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
+import com.zextras.carbonio.quarkus.extensions.bootstrap.NetworkingConfigService;
+import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
+import com.zextras.carbonio.user_management.UserManagementServiceConfig.NetworkingConfig;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Produces;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
+import java.util.Arrays;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+@ApplicationScoped
+public class LdapConnectionPoolProducer {
+
+  private static final Logger logger = LoggerFactory.getLogger(LdapConnectionPoolProducer.class);
+
+  private final NetworkingConfigService networkingConfigService;
+  private final ApplicationConfigService applicationConfigService;
+  private final LdapSettings settings;
+
+  @Inject
+  public LdapConnectionPoolProducer(
+      NetworkingConfigService networkingConfigService,
+      ApplicationConfigService applicationConfigService,
+      LdapSettings settings) {
+    this.networkingConfigService = networkingConfigService;
+    this.applicationConfigService = applicationConfigService;
+    this.settings = settings;
+  }
+
+  @Produces
+  @Singleton
+  public LDAPConnectionPool ldapConnectionPool() throws LDAPException {
+    String urls =
+        required(
+            networkingConfigService.get(NetworkingConfig.LDAP_URL).orElse(null),
+            NetworkingConfig.LDAP_URL);
+    String bindDn =
+        required(
+            applicationConfigService.get(ApplicationConfig.LDAP_USERNAME).orElse(null),
+            ApplicationConfig.LDAP_USERNAME);
+    String bindPassword =
+        required(
+            applicationConfigService.get(ApplicationConfig.LDAP_PASSWORD).orElse(null),
+            ApplicationConfig.LDAP_PASSWORD);
+
+    boolean startTls = startTls(urls);
+
+    logger.info("Connecting to LDAP at {} as {} (StartTLS: {})", urls, bindDn, startTls);
+    return newPool(urls, bindDn, bindPassword, startTls, settings.poolSize(), settings);
+  }
+
+  static LDAPConnectionPool newPool(
+      String urls,
+      String bindDn,
+      String bindPassword,
+      boolean startTls,
+      int size,
+      LdapSettings settings)
+      throws LDAPException {
+    LDAPConnectionOptions options = new LDAPConnectionOptions();
+    options.setConnectTimeoutMillis(settings.connectTimeoutMillis());
+    options.setResponseTimeoutMillis(settings.responseTimeoutMillis());
+    options.setAbandonOnTimeout(true);
+    PostConnectProcessor postConnect =
+        startTls ? new StartTLSPostConnectProcessor(LdapServers.sslContext()) : null;
+
+    LDAPConnectionPool pool =
+        new LDAPConnectionPool(
+            LdapServers.from(urls, options),
+            new SimpleBindRequest(bindDn, bindPassword),
+            size,
+            size,
+            1,
+            postConnect,
+            false);
+    // with createIfNecessary off the pool never grows past its initial size
+    pool.setCreateIfNecessary(false);
+    pool.setMaxWaitTimeMillis(settings.poolMaxWaitMillis());
+    pool.setHealthCheck(new ConnectionLossHealthCheck(LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS));
+    pool.setHealthCheckIntervalMillis(LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS);
+    pool.setRetryFailedOperationsDueToInvalidConnections(true);
+    return pool;
+  }
+
+  @Produces
+  @Singleton
+  @LdapMaster
+  public LDAPConnectionPool ldapMasterConnectionPool(LDAPConnectionPool main) throws LDAPException {
+    String masterUrls = networkingConfigService.get(NetworkingConfig.LDAP_MASTER_URL).orElse(null);
+    String urls = networkingConfigService.get(NetworkingConfig.LDAP_URL).orElse(null);
+    if (masterUrls == null || masterUrls.isBlank() || sameUrls(masterUrls, urls)) {
+      return main;
+    }
+    String bindDn =
+        required(
+            applicationConfigService.get(ApplicationConfig.LDAP_USERNAME).orElse(null),
+            ApplicationConfig.LDAP_USERNAME);
+    String bindPassword =
+        required(
+            applicationConfigService.get(ApplicationConfig.LDAP_PASSWORD).orElse(null),
+            ApplicationConfig.LDAP_PASSWORD);
+    boolean startTls = startTls(masterUrls);
+
+    logger.info("Connecting to the LDAP master at {} (StartTLS: {})", masterUrls, startTls);
+    return newPool(masterUrls, bindDn, bindPassword, startTls, LDAP_MASTER_POOL_SIZE, settings);
+  }
+
+  public void close(@Disposes LDAPConnectionPool pool) {
+    pool.close();
+  }
+
+  public void closeMaster(@Disposes @LdapMaster LDAPConnectionPool pool) {
+    pool.close();
+  }
+
+  private boolean startTls(String urls) {
+    return networkingConfigService
+            .get(NetworkingConfig.LDAP_STARTTLS)
+            .map(Boolean::parseBoolean)
+            .orElse(false)
+        && !LdapServers.isLdaps(urls);
+  }
+
+  private static boolean sameUrls(String first, String second) {
+    return second != null
+        && Arrays.equals(first.trim().split("[\\s,]+"), second.trim().split("[\\s,]+"));
+  }
+
+  private static String required(String value, String key) {
+    if (value == null || value.isBlank()) {
+      throw new IllegalStateException("Missing required config: " + key);
+    }
+    return value;
+  }
+}

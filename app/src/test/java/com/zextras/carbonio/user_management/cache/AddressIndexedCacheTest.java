@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: 2026 Zextras <https://www.zextras.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.zextras.carbonio.user_management.cache;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.zextras.carbonio.user_management.testsupport.Concurrency;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
+class AddressIndexedCacheTest {
+
+  @RegisterExtension final Concurrency concurrency = new Concurrency();
+
+  private record Account(String name, List<String> addresses) {}
+
+  private final FakeTime time = new FakeTime();
+
+  private AddressIndexedCache<Account> cache(long maxEntries) {
+    return new AddressIndexedCache<>(
+        TestCacheSettings.of(100, maxEntries, time.ticker()), time.ticker(), Account::addresses);
+  }
+
+  @Test
+  void findsAnEntryByIdAndByEveryAddressIgnoringCase() {
+    AddressIndexedCache<Account> cache = cache(10);
+    Account account = new Account("a", List.of("A@x.com", "alias@x.com"));
+    cache.put("id-1", account);
+
+    assertThat(cache.getById("id-1")).contains(account);
+    assertThat(cache.getByAddress("a@X.com")).contains(account);
+    assertThat(cache.getByAddress("ALIAS@x.com")).contains(account);
+    assertThat(cache.getByAddress("other@x.com")).isEmpty();
+    assertThat(cache.indexSize()).isEqualTo(2);
+  }
+
+  @Test
+  void aLoadedEntryIsIndexedAndALoaderReturningNullCachesNothing() {
+    AddressIndexedCache<Account> cache = cache(10);
+
+    Account loaded = cache.get("id-1", id -> new Account("a", List.of("a@x.com")));
+
+    assertThat(cache.getByAddress("a@x.com")).contains(loaded);
+    assertThat(cache.get("id-2", id -> null)).isNull();
+    assertThat(cache.getById("id-2")).isEmpty();
+    assertThat(cache.indexSize()).isEqualTo(1);
+  }
+
+  @Test
+  void anExpiredEntryAndItsAddressesAreGone() {
+    AddressIndexedCache<Account> cache = cache(10);
+    cache.put("id-1", new Account("a", List.of("a@x.com")));
+
+    time.setNanos(TimeUnit.SECONDS.toNanos(101));
+
+    assertThat(cache.getById("id-1")).isEmpty();
+    assertThat(cache.getByAddress("a@x.com")).isEmpty();
+    assertThat(cache.indexSize()).isZero();
+  }
+
+  @Test
+  void aReplacementDropsTheAddressesItNoLongerHolds() {
+    AddressIndexedCache<Account> cache = cache(10);
+    cache.put("id-1", new Account("a", List.of("a@x.com", "old@x.com")));
+    Account replacement = new Account("a", List.of("a@x.com", "new@x.com"));
+
+    cache.put("id-1", replacement);
+
+    assertThat(cache.getByAddress("old@x.com")).isEmpty();
+    assertThat(cache.getByAddress("a@x.com")).contains(replacement);
+    assertThat(cache.getByAddress("new@x.com")).contains(replacement);
+    assertThat(cache.indexSize()).isEqualTo(2);
+  }
+
+  @Test
+  void anAddressMovedToAnotherEntryFollowsTheNewOwnerWhenTheOldOneIsInvalidated() {
+    AddressIndexedCache<Account> cache = cache(10);
+    cache.put("id-1", new Account("a", List.of("shared@x.com")));
+    Account second = new Account("b", List.of("shared@x.com"));
+    cache.put("id-2", second);
+
+    cache.invalidate("id-1");
+
+    assertThat(cache.getByAddress("shared@x.com")).contains(second);
+  }
+
+  @Test
+  void aFullCacheEvictsAndForgetsTheAddressesOfTheEvictedEntries() {
+    AddressIndexedCache<Account> cache = cache(2);
+    for (int i = 0; i < 50; i++) {
+      cache.put("id-" + i, new Account("a" + i, List.of("a" + i + "@x.com")));
+    }
+
+    long present = 0;
+    for (int i = 0; i < 50; i++) {
+      boolean byId = cache.getById("id-" + i).isPresent();
+      boolean byAddress = cache.getByAddress("a" + i + "@x.com").isPresent();
+      assertThat(byAddress).isEqualTo(byId);
+      present += byId ? 1 : 0;
+    }
+    assertThat(present).isLessThanOrEqualTo(2);
+    assertThat(cache.indexSize()).isEqualTo((int) present);
+  }
+
+  @Test
+  void concurrentMissesOnTheSameIdRunTheLoaderOnceAndIndexItOnce() throws Exception {
+    AddressIndexedCache<Account> cache = cache(10);
+    AtomicInteger calls = new AtomicInteger();
+    CountDownLatch release = new CountDownLatch(1);
+    List<CompletableFuture<Account>> results = new ArrayList<>();
+    for (int i = 0; i < 16; i++) {
+      results.add(
+          concurrency.onThread(
+              () ->
+                  cache.get(
+                      "id-1",
+                      k -> {
+                        calls.incrementAndGet();
+                        Concurrency.await(release);
+                        return new Account("a", List.of("a@x.com", "b@x.com"));
+                      })));
+    }
+    concurrency.awaitBlocked(16);
+    release.countDown();
+
+    Account first = results.get(0).get(5, TimeUnit.SECONDS);
+    for (CompletableFuture<Account> result : results) {
+      assertThat(result.get(5, TimeUnit.SECONDS)).isSameAs(first);
+    }
+    assertThat(calls).hasValue(1);
+    assertThat(cache.indexSize()).isEqualTo(2);
+  }
+
+  @Test
+  void aPutDuringALoadWinsOverTheLoadedValue() throws Exception {
+    AddressIndexedCache<Account> cache = cache(10);
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    CompletableFuture<Account> load =
+        concurrency.onThread(
+            () ->
+                cache.get(
+                    "id-1",
+                    k -> {
+                      started.countDown();
+                      Concurrency.await(release);
+                      return new Account("old", List.of("old@x.com"));
+                    }));
+    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+    Account fresh = new Account("fresh", List.of("fresh@x.com"));
+
+    cache.put("id-1", fresh);
+    release.countDown();
+    load.get(5, TimeUnit.SECONDS);
+
+    assertThat(cache.getById("id-1")).contains(fresh);
+    assertThat(cache.getByAddress("old@x.com")).isEmpty();
+    assertThat(cache.indexSize()).isEqualTo(1);
+  }
+
+  @Test
+  void concurrentPutsLoadsAndInvalidationsLeaveNoOrphanIndexKeys() throws Exception {
+    int threads = 8;
+    int keys = 2;
+    ExecutorService executor = Executors.newFixedThreadPool(threads);
+    try {
+      for (int round = 0; round < 500; round++) {
+        AddressIndexedCache<Account> cache = cache(1000);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> tasks = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+          Random random = new Random(round * 31L + t);
+          tasks.add(
+              executor.submit(
+                  () -> {
+                    start.await();
+                    for (int i = 0; i < 6; i++) {
+                      String id = "id-" + random.nextInt(keys);
+                      switch (random.nextInt(3)) {
+                        case 0 -> cache.put(id, accountFor(id, random.nextInt(3)));
+                        case 1 -> cache.invalidate(id);
+                        default -> cache.get(id, k -> accountFor(k, random.nextInt(3)));
+                      }
+                    }
+                    return null;
+                  }));
+        }
+        start.countDown();
+        for (Future<?> task : tasks) {
+          task.get(60, TimeUnit.SECONDS);
+        }
+        assertIndexMatchesTheEntries(cache, keys);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  private static void assertIndexMatchesTheEntries(AddressIndexedCache<Account> cache, int keys) {
+    int expected = 0;
+    for (int k = 0; k < keys; k++) {
+      Optional<Account> held = cache.getById("id-" + k);
+      if (held.isPresent()) {
+        expected += held.get().addresses().size();
+        for (String address : held.get().addresses()) {
+          assertThat(cache.getByAddress(address)).isEqualTo(held);
+        }
+      }
+    }
+    assertThat(cache.indexSize()).isEqualTo(expected);
+  }
+
+  private static Account accountFor(String id, int variant) {
+    List<String> addresses = new ArrayList<>();
+    for (int i = 0; i <= variant; i++) {
+      addresses.add(id + "-" + i + "@x.com");
+    }
+    return new Account(id, addresses);
+  }
+}

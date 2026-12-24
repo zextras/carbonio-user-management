@@ -96,4 +96,40 @@ public abstract class BaseIT {
 
     return matcher.group(1);
   }
+
+  protected static void soapLogout(String token) throws Exception {
+    String soapRequest =
+        String.format(
+            """
+            <soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope">
+              <soap:Header>
+                <context xmlns="urn:zimbra">
+                  <authToken>%s</authToken>
+                </context>
+              </soap:Header>
+              <soap:Body>
+                <EndSessionRequest xmlns="urn:zimbraAccount" logoff="1"/>
+              </soap:Body>
+            </soap:Envelope>\
+            """,
+            token);
+
+    HttpResponse<String> response =
+        HttpClient.newHttpClient()
+            .send(
+                HttpRequest.newBuilder()
+                    .uri(
+                        URI.create(
+                            MailboxStackTestResource.mailboxBaseUrl
+                                + "/service/soap/EndSessionRequest"))
+                    .header("Content-Type", "application/soap+xml; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(soapRequest))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString());
+
+    if (response.statusCode() != 200) {
+      throw new IllegalStateException(
+          "SOAP logout failed with status " + response.statusCode() + ": " + response.body());
+    }
+  }
 }

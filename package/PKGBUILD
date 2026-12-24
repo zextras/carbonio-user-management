@@ -21,6 +21,8 @@ depends=(
 )
 source=(
   "${pkgname}-legacy.service"
+  "${pkgname}-ldap-config"
+  "${pkgname}-ldap-credentials"
   "${pkgname}-setup"
   "${pkgname}-sidecar-legacy.service"
   "${pkgname}-sidecar.service"
@@ -33,13 +35,15 @@ source=(
   "service-protocol.json"
 )
 sha256sums=(
-  '5fca7adbfb5b10dc028b583a9abad85578327cc06e65084efddc0c4ec2c830cd'
-  '716a8b1ce1d9bb8bd4401db4e0de2614f0417b0fa2ccd94d1ae35332acb81131'
+  '7169786450b93c2faebd136913fcddfd8b84de69d3c01c885a160ac734cd40a9'
+  'd473316524c545067a002a83a6ee48b1885db630658798d55a80df68e7a6e51d'
+  '49aa17b95d3de0ea39293d315f9a7f05b4da742450208e717c343b52ed08095d'
+  '57bd95f4d56429d1a7f6d3b15b5fddf189a3073aadf0cba4dfbde7e8dedb313a'
   '1f4a0c07ff93e6c357c2e7895767f4f0d55281a49eb966136dd93202d6bb4403'
   '8e19b44c64ebb9b717d20e38853442c8b99697d71f985cf742bb10e9e66bd733'
-  'e83c3523e8771f2b96b68de241ca02fc808cf94db4f05574788f4ce18b8054b0'
+  'a08b9f451074e43dfe6e06721cad826eb94b6194d6987f6a9997e4b52cdc2e9b'
   'SKIP'
-  '7b1abb895725fcef0dd56396c2836644b0462ce85a724adcdfac21c431177e75'
+  '6d8bb7d78edbaae46933d9f800fbeac6f7a86ab85aca6e043d2ebff21cff48c5'
   '16ffff744c3ca3e53efce86ad20b321796dfbd24358cbb04636ede4aebcc9a8c'
   '4cb68cfa07220a3a20115fb27fb5f7f59a4c9467f14b03424d703289c7ae675b'
   'd4413a87bd9d2ec97799b31639d7ff539f9b91d0162468db09017b92b322dfc8'
@@ -54,6 +58,10 @@ _package() {
     "${pkgdir}/etc/zextras/pending-setups.d/121-${pkgname}.sh"
   install -Dm755 "${srcdir}/${pkgname}-setup" \
     "${pkgdir}/usr/bin/${pkgname}-setup"
+  install -Dm755 "${srcdir}/${pkgname}-ldap-config" \
+    "${pkgdir}/usr/libexec/${pkgname}/ldap-config"
+  install -Dm755 "${srcdir}/${pkgname}-ldap-credentials" \
+    "${pkgdir}/usr/libexec/${pkgname}/ldap-credentials"
   install -Dm755 "${srcdir}/${pkgname}.jar" \
     "${pkgdir}/usr/share/carbonio/${pkgname}.jar"
 

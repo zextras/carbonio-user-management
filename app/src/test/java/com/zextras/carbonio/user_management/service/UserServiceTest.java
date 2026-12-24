@@ -5,9 +5,10 @@
 package com.zextras.carbonio.user_management.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -16,44 +17,54 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
+import com.zextras.carbonio.user_management.auth.TokenStoreUnavailableException;
+import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
+import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
-import com.zextras.mailbox.client.MailboxClientException;
-import com.zextras.mailbox.client.MailboxServerException;
-import com.zextras.mailbox.client.internal.AccountInfo;
-import com.zextras.mailbox.client.internal.AccountStatus;
-import com.zextras.mailbox.client.internal.MailboxInternalApiClient;
+import com.zextras.carbonio.user_management.service.UserDirectory.AuthenticatedUser;
+import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class UserServiceTest {
 
-  private MailboxInternalApiClient internalClient;
+  private UserDirectory directory;
   private UserInfoCache userInfoCache;
   private UserMyselfCache userMyselfCache;
   private UserService userService;
 
   @BeforeEach
   void setUp() {
-    internalClient = mock(MailboxInternalApiClient.class);
+    directory = mock(UserDirectory.class);
     userInfoCache = mock(UserInfoCache.class);
     userMyselfCache = mock(UserMyselfCache.class);
     when(userInfoCache.isCacheEnabled()).thenReturn(true);
     when(userMyselfCache.isCacheEnabled()).thenReturn(true);
+    when(directory.normalizeEmail(any())).thenAnswer(i -> i.getArgument(0));
     userService =
-        new UserService(
-            internalClient,
-            userInfoCache,
-            userMyselfCache,
-            org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+        new UserService(directory, userInfoCache, userMyselfCache, LdapSettings.defaults());
+  }
+
+  private static UserEntry entry(UserInfo info) {
+    return new UserEntry(info, List.of(), Duration.ofMinutes(15));
+  }
+
+  private static List<UserEntry> entries(UserInfo... infos) {
+    return java.util.Arrays.stream(infos).map(UserServiceTest::entry).toList();
   }
 
   private UserInfo sampleUserInfo() {
@@ -89,221 +100,150 @@ class UserServiceTest {
     return System.currentTimeMillis() + 3_600_000L;
   }
 
-  private AccountInfo sampleAccountInfo(String userId, String email) {
-    return new AccountInfo(
-        userId,
-        email,
-        "Test User",
-        "cos-1",
-        "dom-1",
-        "example.com",
-        AccountStatus.active,
-        false,
-        false,
-        false,
-        "en",
-        Map.of("carbonioFeatureFilesEnabled", true),
-        Map.of(),
-        3_600_000L);
+  private AuthenticatedUser sampleAuthenticated() {
+    return new AuthenticatedUser(sampleMyself(), 3_600_000L, entry(sampleUserInfo()));
+  }
+
+  enum Lookup {
+    MYSELF,
+    ID
+  }
+
+  enum Operation {
+    MYSELF,
+    ID,
+    EMAIL,
+    BATCH
+  }
+
+  @Nested
+  class DisabledCacheTests {
+
+    @ParameterizedTest
+    @EnumSource(Lookup.class)
+    void aDisabledCacheStoresNothing(Lookup lookup) throws Exception {
+      when(userMyselfCache.isCacheEnabled()).thenReturn(false);
+      when(userInfoCache.isCacheEnabled()).thenReturn(false);
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1")).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byId("user-1")).thenReturn(Optional.of(entry(sampleUserInfo())));
+      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
+
+      if (lookup == Lookup.MYSELF) {
+        assertThat(userService.getUserMyself("token-1")).contains(sampleMyself());
+      } else {
+        assertThat(userService.getUserById("user-1")).contains(sampleUserInfo());
+      }
+
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong(), anyBoolean());
+      verify(userInfoCache, never()).put(any(), any(), any());
+    }
   }
 
   @Nested
   class GetUserMyselfTests {
 
-    @Test
-    void returnsCachedResultWhenCacheHit() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void returnsCachedResultWhenCacheHit(boolean userInfoAlreadyCached) {
       UserMyself myself = sampleMyself();
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
+      when(userInfoCache.getByUserId("user-1"))
+          .thenReturn(userInfoAlreadyCached ? Optional.of(sampleUserInfo()) : Optional.empty());
 
-      Optional<UserMyself> result = userService.getUserMyself("token-1", false);
+      Optional<UserMyself> result = userService.getUserMyself("token-1");
 
       assertThat(result).contains(myself);
-      verifyNoInteractions(internalClient);
+      verifyNoInteractions(directory);
+      verify(userInfoCache, never()).put(any(), any(), any());
     }
 
-    @Test
-    void cacheMiss_callsInternalApi() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"3600000, 10, 10000", "5000, 600, 5000", "3600000, 0, 0"})
+    void theMyselfTtlIsTheSmallestOfTheSessionAndTheAccountRemainingTtl(
+        long sessionLifetimeMs, long accountTtlSeconds, long expectedTtlMs) {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenThrow(new MailboxClientException("test"));
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1", false);
-
-      assertThat(result).isEmpty();
-      verify(internalClient).getMyAccountInfo("token-1");
-    }
-
-    @Test
-    void cacheHit_warmsUserInfoIfAbsent() {
-      UserMyself myself = sampleMyself();
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-
-      userService.getUserMyself("token-1", false);
-
-      verify(userInfoCache).put(any(UserInfo.class));
-    }
-
-    @Test
-    void cacheHit_skipsWarmingWhenUserInfoAlreadyCached() {
-      UserMyself myself = sampleMyself();
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
-
-      userService.getUserMyself("token-1", false);
-
-      verify(userInfoCache, never()).put(any());
-    }
-
-    @Test
-    void apiSuccess_cachesResultAndReturnsMyself() throws Exception {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-
-      AccountInfo accountInfo =
-          new AccountInfo(
-              "user-1",
-              "user@example.com",
-              "John Doe",
-              "cos-1",
-              "dom-1",
-              "example.com",
-              AccountStatus.active,
-              false,
-              false,
-              false,
-              "en",
-              Map.of("carbonioFeatureFilesEnabled", true),
-              Map.of(),
-              3_600_000L);
-      when(internalClient.getMyAccountInfo("token-1")).thenReturn(accountInfo);
+      when(directory.byToken("token-1"))
+          .thenReturn(
+              Optional.of(
+                  new AuthenticatedUser(
+                      sampleMyself(),
+                      sessionLifetimeMs,
+                      new UserEntry(
+                          sampleUserInfo(), List.of(), Duration.ofSeconds(accountTtlSeconds)))));
       when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
 
-      Optional<UserMyself> result = userService.getUserMyself("token-1", false);
+      assertThat(userService.getUserMyself("token-1")).contains(sampleMyself());
 
-      assertThat(result).isPresent();
-      assertThat(result.get().userId()).isEqualTo("user-1");
-      assertThat(result.get().cosId()).isEqualTo("cos-1");
-      assertThat(result.get().domainId()).isEqualTo("dom-1");
-      assertThat(result.get().isGlobalAdmin()).isFalse();
-      verify(userMyselfCache).put(eq("token-1"), eq("user-1"), any(), anyLong());
+      if (expectedTtlMs == 0) {
+        verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
+      } else {
+        verify(userMyselfCache).computeExpiresAt(expectedTtlMs);
+      }
     }
 
     @Test
-    void apiFailure_returnsEmpty() throws Exception {
+    void directoryLoad_warmsUserInfoWithAliasesForTheRemainingTtlOfTheAccount() {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenThrow(new MailboxClientException("test"));
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1", false);
-
-      assertThat(result).isEmpty();
-      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
-    }
-
-    @Test
-    void cacheDisabled_apiResultNotCached() throws Exception {
-      when(userMyselfCache.isCacheEnabled()).thenReturn(false);
-      when(userInfoCache.isCacheEnabled()).thenReturn(false);
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenThrow(new MailboxClientException("test"));
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1", false);
-
-      assertThat(result).isEmpty();
-      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
-    }
-
-    @Test
-    void bypassCache_ignoresCachedEntryAndRevalidatesAgainstMailbox() throws Exception {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
+      UserEntry source =
+          new UserEntry(
+              sampleUserInfo(),
+              List.of("alias@example.com", "old@example.com"),
+              Duration.ofSeconds(42));
+      when(directory.byToken("token-1"))
+          .thenReturn(Optional.of(new AuthenticatedUser(sampleMyself(), 3_600_000L, source)));
       when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
 
-      Optional<UserMyself> result = userService.getUserMyself("token-1", true);
+      userService.getUserMyself("token-1");
 
-      assertThat(result).isPresent();
-      assertThat(result.get().userId()).isEqualTo("user-1");
-      verify(userMyselfCache, never()).getByToken("token-1");
-      verify(internalClient).getMyAccountInfo("token-1");
+      verify(userInfoCache)
+          .put(
+              sampleUserInfo(),
+              List.of("alias@example.com", "old@example.com"),
+              Duration.ofSeconds(42));
     }
 
-    @Test
-    void bypassCache_stillWritesFreshResultBackToCache() throws Exception {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
-      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
-
-      userService.getUserMyself("token-1", true);
-
-      verify(userMyselfCache).put(eq("token-1"), eq("user-1"), any(), anyLong());
-    }
-
-    @Test
-    void bypassCache_returnsEmptyWhenMailboxRejectsTheToken() throws Exception {
-      // A revoked session must stop working immediately for a bypassing caller, even though a
-      // stale entry is still cached.
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(sampleMyself()));
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenThrow(new MailboxClientException("test"));
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1", true);
-
-      assertThat(result).isEmpty();
+    private AuthenticatedUser authenticated(long sessionLifetimeMs, Duration accountTtl) {
+      return new AuthenticatedUser(
+          sampleMyself(),
+          sessionLifetimeMs,
+          new UserEntry(sampleUserInfo(), List.of(), accountTtl));
     }
   }
 
-  /**
-   * Same scenario as above but against a real {@link UserMyselfCache}, so the hit/miss accounting
-   * is the production one and the mailbox call count can be asserted end to end.
-   */
   @Nested
-  class GetUserMyselfBypassWithRealCacheTests {
+  class GetUserMyselfWithRealCacheTests {
 
     private UserService serviceWithRealCache() {
-      ApplicationConfigService configService = mock(ApplicationConfigService.class);
-      when(configService.get("cache.usermyself-ttl")).thenReturn(Optional.empty());
+      Ticker ticker = Ticker.systemTicker();
       UserMyselfCache realCache =
-          new UserMyselfCache(configService, Ticker.systemTicker(), Clock.systemUTC());
-      return new UserService(
-          internalClient,
-          userInfoCache,
-          realCache,
-          org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+          new UserMyselfCache(TestCacheSettings.of(900, ticker), ticker, Clock.systemUTC());
+      return new UserService(directory, userInfoCache, realCache, LdapSettings.defaults());
     }
 
     @Test
-    void secondCallHitsTheCache_thirdCallBypassesAndHitsMailboxAgain() throws Exception {
+    void secondCallIsServedFromTheCacheWithoutTouchingTheDirectory() throws Exception {
       UserService service = serviceWithRealCache();
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
+      when(directory.byToken("token-1")).thenReturn(Optional.of(sampleAuthenticated()));
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
 
-      service.getUserMyself("token-1", false); // cold: mailbox hit #1
-      service.getUserMyself("token-1", false); // warm: served from cache
-      verify(internalClient, times(1)).getMyAccountInfo("token-1");
+      service.getUserMyself("token-1");
+      service.getUserMyself("token-1");
+      service.getUserMyself("token-1");
 
-      service.getUserMyself("token-1", true); // bypass: mailbox hit #2
-      verify(internalClient, times(2)).getMyAccountInfo("token-1");
+      verify(directory, times(1)).byToken("token-1");
     }
 
     @Test
-    void bypassRefreshesTheEntryInsteadOfDisablingTheCache() throws Exception {
+    void aRejectedTokenIsNotCachedAndAsksTheDirectoryAgain() throws Exception {
       UserService service = serviceWithRealCache();
-      when(internalClient.getMyAccountInfo("token-1"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
+      when(directory.byToken("token-1")).thenReturn(Optional.empty());
 
-      service.getUserMyself("token-1", true); // bypass on a cold cache: mailbox hit #1
-      service.getUserMyself("token-1", false); // must now be served from cache
+      assertThat(service.getUserMyself("token-1")).isEmpty();
+      assertThat(service.getUserMyself("token-1")).isEmpty();
 
-      verify(internalClient, times(1)).getMyAccountInfo("token-1");
+      verify(directory, times(2)).byToken("token-1");
     }
   }
 
@@ -318,25 +258,13 @@ class UserServiceTest {
       Optional<UserInfo> result = userService.getUserById("user-1");
 
       assertThat(result).contains(userInfo);
-      verifyNoInteractions(internalClient);
+      verifyNoInteractions(directory);
     }
 
     @Test
-    void cacheMiss_callsInternalApi() throws Exception {
+    void directorySuccess_cachesAndReturnsUserInfo() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.getAccountInfo("user-1")).thenThrow(new MailboxClientException("test"));
-
-      Optional<UserInfo> result = userService.getUserById("user-1");
-
-      assertThat(result).isEmpty();
-      verify(internalClient).getAccountInfo("user-1");
-    }
-
-    @Test
-    void apiSuccess_cachesAndReturnsUserInfo() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.getAccountInfo("user-1"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
+      when(directory.byId("user-1")).thenReturn(Optional.of(entry(sampleUserInfo())));
 
       Optional<UserInfo> result = userService.getUserById("user-1");
 
@@ -344,84 +272,104 @@ class UserServiceTest {
       assertThat(result.get().userId()).isEqualTo("user-1");
       assertThat(result.get().cosId()).isEqualTo("cos-1");
       assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class));
-    }
-
-    @Test
-    void apiFailure_returnsEmpty() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.getAccountInfo("user-1")).thenThrow(new MailboxClientException("test"));
-
-      Optional<UserInfo> result = userService.getUserById("user-1");
-
-      assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any());
-    }
-
-    @Test
-    void cacheDisabled_apiResultNotCached() throws Exception {
-      when(userInfoCache.isCacheEnabled()).thenReturn(false);
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.getAccountInfo("user-1")).thenThrow(new MailboxClientException("test"));
-
-      Optional<UserInfo> result = userService.getUserById("user-1");
-
-      assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any());
+      verify(userInfoCache).put(any(UserInfo.class), any(), any());
     }
   }
 
   @Nested
-  class GetUserByEmailTests {
+  class DirectoryFailureTests {
 
-    @Test
-    void returnsCachedResultWhenCacheHit() {
-      UserInfo userInfo = sampleUserInfo();
-      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.of(userInfo));
-
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
-
-      assertThat(result).contains(userInfo);
-      verifyNoInteractions(internalClient);
-    }
-
-    @Test
-    void cacheMiss_callsInternalApi() throws Exception {
+    @ParameterizedTest
+    @EnumSource(Operation.class)
+    void aDirectoryFailurePropagatesAndCachesNothing(Operation operation) {
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(internalClient.getAccountByEmail("user@example.com"))
-          .thenThrow(new MailboxClientException("test"));
+      DirectoryException failure = new DirectoryException("ldap down", null);
+      when(directory.byToken("token-1")).thenThrow(failure);
+      when(directory.byId("user-1")).thenThrow(failure);
+      when(directory.byEmail("user@example.com")).thenThrow(failure);
+      when(directory.byIds(any())).thenThrow(failure);
 
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
+      assertThatThrownBy(
+              () -> {
+                switch (operation) {
+                  case MYSELF -> userService.getUserMyself("token-1");
+                  case ID -> userService.getUserById("user-1");
+                  case EMAIL -> userService.getUserByEmail("user@example.com");
+                  case BATCH -> userService.getUsers(List.of("user-1"));
+                }
+              })
+          .isSameAs(failure);
+
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong(), anyBoolean());
+      verify(userInfoCache, never()).put(any(), any(), any());
+    }
+  }
+
+  @Nested
+  class DirectoryMissTests {
+
+    @ParameterizedTest
+    @EnumSource(
+        value = Operation.class,
+        names = {"ID", "EMAIL"})
+    void aDirectoryMissAnswersEmptyAndCachesNothing(Operation operation) {
+      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
+      when(directory.byId("user-1")).thenReturn(Optional.empty());
+      when(directory.byEmail("user@example.com")).thenReturn(Optional.empty());
+
+      Optional<UserInfo> result =
+          operation == Operation.ID
+              ? userService.getUserById("user-1")
+              : userService.getUserByEmail("user@example.com");
 
       assertThat(result).isEmpty();
-      verify(internalClient).getAccountByEmail("user@example.com");
+      verify(userInfoCache, never()).put(any(), any(), any());
+    }
+  }
+
+  @Nested
+  class EmailIndexWithRealCacheTests {
+
+    private UserService serviceWithRealInfoCache() {
+      Ticker ticker = Ticker.systemTicker();
+      UserInfoCache realCache = new UserInfoCache(TestCacheSettings.of(900, ticker), ticker);
+      return new UserService(directory, realCache, userMyselfCache, LdapSettings.defaults());
     }
 
     @Test
-    void apiSuccess_cachesAndReturnsUserInfo() throws Exception {
-      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(internalClient.getAccountByEmail("user@example.com"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
+    void looksUpTheCacheWithTheNormalizedAddress() {
+      when(directory.normalizeEmail("User@Example.com")).thenReturn("user@example.com");
+      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.of(sampleUserInfo()));
 
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
+      Optional<UserInfo> result = userService.getUserByEmail("User@Example.com");
 
-      assertThat(result).isPresent();
-      assertThat(result.get().email()).isEqualTo("user@example.com");
-      assertThat(result.get().cosId()).isEqualTo("cos-1");
-      assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class));
+      assertThat(result).contains(sampleUserInfo());
+      verify(directory, never()).byEmail(any());
     }
 
     @Test
-    void apiFailure_returnsEmpty() throws Exception {
-      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(internalClient.getAccountByEmail("user@example.com"))
-          .thenThrow(new MailboxClientException("test"));
+    void anAliasLoadedOnceServesEveryAddressOfTheAccountFromTheCache() {
+      UserService service = serviceWithRealInfoCache();
+      when(directory.normalizeEmail(any())).thenAnswer(i -> i.<String>getArgument(0).toLowerCase());
+      when(directory.byEmail("alias@example.com"))
+          .thenReturn(
+              Optional.of(
+                  new UserEntry(
+                      sampleUserInfo(),
+                      List.of("alias@example.com", "old@example.com"),
+                      Duration.ofMinutes(15))));
 
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
+      assertThat(service.getUserByEmail("ALIAS@example.com")).contains(sampleUserInfo());
+      assertThat(service.getUserByEmail("old@Example.com")).contains(sampleUserInfo());
+      assertThat(service.getUserByEmail("user@example.com")).contains(sampleUserInfo());
+      assertThat(service.getUserById("user-1")).contains(sampleUserInfo());
 
-      assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any());
+      verify(directory, times(1)).byEmail(any());
+      verify(directory, never()).byId(any());
     }
   }
 
@@ -429,7 +377,7 @@ class UserServiceTest {
   class GetUsersTests {
 
     @Test
-    void allCacheHitsSkipsApi() {
+    void allCacheHitsSkipsDirectory() {
       UserInfo u1 = sampleUserInfo();
       UserInfo u2 =
           new UserInfo(
@@ -448,28 +396,13 @@ class UserServiceTest {
       List<UserInfo> result = userService.getUsers(List.of("user-1", "user-2"));
 
       assertThat(result).containsExactly(u1, u2);
-      verifyNoInteractions(internalClient);
-    }
-
-    @Test
-    void cacheMiss_usesBatchEndpoint() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.batchGetAccountsByIds(List.of("user-1")))
-          .thenReturn(List.of(sampleAccountInfo("user-1", "user@example.com")));
-
-      List<UserInfo> result = userService.getUsers(List.of("user-1"));
-
-      assertThat(result).hasSize(1);
-      assertThat(result.get(0).userId()).isEqualTo("user-1");
-      assertThat(result.get(0).cosId()).isEqualTo("cos-1");
-      assertThat(result.get(0).domainId()).isEqualTo("dom-1");
+      verifyNoInteractions(directory);
     }
 
     @Test
     void deduplicatesUserIds() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.batchGetAccountsByIds(List.of("user-1")))
-          .thenReturn(List.of(sampleAccountInfo("user-1", "user@example.com")));
+      when(directory.byIds(List.of("user-1"))).thenReturn(entries(sampleUserInfo()));
 
       List<UserInfo> result = userService.getUsers(List.of("user-1", "user-1"));
 
@@ -477,40 +410,135 @@ class UserServiceTest {
     }
 
     @Test
-    void batchFails_fallsBackToIndividualLookups() throws Exception {
+    void keepsRequestOrderAcrossCacheHitsAndDirectoryResults() {
+      UserInfo u1 = sampleUserInfo();
+      UserInfo u2 =
+          new UserInfo(
+              "user-2",
+              "u2@example.com",
+              "Jane",
+              "example.com",
+              "ACTIVE",
+              "INTERNAL",
+              "cos-2",
+              "dom-2",
+              false);
+      UserInfo u3 =
+          new UserInfo(
+              "user-3",
+              "u3@example.com",
+              "Jim",
+              "example.com",
+              "ACTIVE",
+              "INTERNAL",
+              "cos-3",
+              "dom-3",
+              false);
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(internalClient.batchGetAccountsByIds(any()))
-          .thenThrow(new MailboxServerException("batch error"));
-      when(internalClient.getAccountInfo("user-1"))
-          .thenReturn(sampleAccountInfo("user-1", "user@example.com"));
+      when(userInfoCache.getByUserId("user-2")).thenReturn(Optional.of(u2));
+      when(userInfoCache.getByUserId("user-3")).thenReturn(Optional.empty());
+      when(userInfoCache.getByUserId("user-missing")).thenReturn(Optional.empty());
+      when(directory.byIds(List.of("user-1", "user-3", "user-missing")))
+          .thenReturn(entries(u3, u1));
 
-      List<UserInfo> result = userService.getUsers(List.of("user-1"));
+      List<UserInfo> result =
+          userService.getUsers(List.of("user-1", "user-2", "user-3", "user-missing"));
 
-      assertThat(result).hasSize(1);
-      assertThat(result.get(0).userId()).isEqualTo("user-1");
-      verify(internalClient).getAccountInfo("user-1");
-    }
-
-    @Test
-    void returnsOnlyFoundUsers() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
-      when(userInfoCache.getByUserId("user-not-found")).thenReturn(Optional.empty());
-      when(internalClient.batchGetAccountsByIds(List.of("user-not-found")))
-          .thenThrow(new MailboxClientException("not found"));
-      when(internalClient.getAccountInfo("user-not-found"))
-          .thenThrow(new MailboxClientException("not found"));
-
-      List<UserInfo> result = userService.getUsers(List.of("user-1", "user-not-found"));
-
-      assertThat(result).hasSize(1);
-      assertThat(result.get(0).userId()).isEqualTo("user-1");
+      assertThat(result).containsExactly(u1, u2, u3);
     }
 
     @Test
     void emptyInputReturnsEmpty() {
       List<UserInfo> result = userService.getUsers(List.of());
       assertThat(result).isEmpty();
-      verifyNoInteractions(internalClient);
+      verifyNoInteractions(directory);
+    }
+  }
+
+  @Nested
+  class RevocationTests {
+
+    private UserMyself myself() {
+      return sampleMyself();
+    }
+
+    @Test
+    void aRevokedCachedResultIsDroppedAndAnswersEmptyWithoutAskingTheDirectory() {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> true);
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+
+      assertThat(service.getUserMyself("t")).isEmpty();
+
+      verify(userMyselfCache).invalidateByToken("t");
+      verifyNoInteractions(directory);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aResultCachedByAConcurrentLeaderIsRevalidatedBeforeItIsServed(boolean revoked) {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> revoked);
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.empty(), Optional.of(myself()));
+
+      Optional<UserMyself> result = service.getUserMyself("t");
+
+      if (revoked) {
+        assertThat(result).isEmpty();
+        verify(userMyselfCache).invalidateByToken("t");
+      } else {
+        assertThat(result).contains(myself());
+        verify(userMyselfCache, never()).invalidateByToken("t");
+        verifyNoInteractions(directory);
+      }
+    }
+
+    @Test
+    void theRevocationCheckReceivesTheCalendarResourceFlagOfTheCachedEntry() {
+      boolean[] seen = {false};
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> {
+                seen[0] = calendarResource;
+                return false;
+              });
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+      when(userMyselfCache.isCalendarResource("t")).thenReturn(true);
+
+      service.getUserMyself("t");
+
+      assertThat(seen[0]).isTrue();
+    }
+
+    @Test
+    void anOutageOfTheRevocationCheckPropagates() {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> {
+                throw new TokenStoreUnavailableException("down", null);
+              });
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+
+      assertThatThrownBy(() -> service.getUserMyself("t"))
+          .isInstanceOf(TokenStoreUnavailableException.class);
     }
   }
 }
