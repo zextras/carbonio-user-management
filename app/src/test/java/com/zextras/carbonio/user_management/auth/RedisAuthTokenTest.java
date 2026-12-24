@@ -4,21 +4,26 @@
 
 package com.zextras.carbonio.user_management.auth;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.ACCOUNT_ID;
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.KEY_HEX;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
-import com.zextras.carbonio.user_management.ldap.CountingLdap;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.logging.LogCapture;
+import com.zextras.carbonio.user_management.testsupport.AuthTokens;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import com.zextras.carbonio.user_management.testsupport.Ports;
 import com.zextras.carbonio.user_management.testsupport.RedisTestServer;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,55 +37,38 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import redis.clients.jedis.Jedis;
 
 class RedisAuthTokenTest {
 
-  private static final String BASE = "dc=root";
-  private static final String ACCOUNT_ID = "11111111-2222-3333-4444-555555555555";
-  private static final String KEY_HEX =
-      "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
   private static final long NOW = 1_800_000_000_000L;
   private static final String LDAP_ONLY_TOKEN_ID = "12345";
   private static final String REDIS_ONLY_TOKEN_ID = "777";
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension final ZimbraLdap zimbra = ZimbraLdap.standard(ZimbraLdap.AUTH_TOKEN_KEY);
+  private final FakeTime time = new FakeTime();
   private CountingLdap counting;
   private CountingLdap masterCounting;
   private CachedDirectory cachedDirectory;
   private ConfiguredTokenRegistry registry;
   private AuthTokenVerifier verifier;
-  private final AtomicLong nanos = new AtomicLong();
   private final List<CountingPool> pools = new CopyOnWriteArrayList<>();
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraAuthTokenKey: 0:1600000000000:" + KEY_HEX);
-    server.add(
-        "dn: uid=user," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: user",
-        "zimbraId: " + ACCOUNT_ID,
+    zimbra.account(
+        "user",
+        ACCOUNT_ID,
         "zimbraMailDeliveryAddress: user@example.com",
         "zimbraAuthTokens: " + LDAP_ONLY_TOKEN_ID + "|" + (NOW + 3_600_000) + "|carbonio");
-    counting = new CountingLdap(server.getConnectionPool(1));
-    masterCounting = new CountingLdap(server.getConnectionPool(1));
+    counting = zimbra.counting();
+    masterCounting = zimbra.master();
     LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
-    Ticker ticker = nanos::get;
+    Ticker ticker = time.ticker();
     cachedDirectory =
         new CachedDirectory(
             directory, TestCacheSettings.of(900, ticker), ticker, LdapSettings.defaults());
@@ -101,10 +89,7 @@ class RedisAuthTokenTest {
   @AfterEach
   void tearDown() {
     registry.shutdown();
-    server.shutDown(true);
-    try (Jedis jedis = RedisTestServer.connect()) {
-      jedis.flushAll();
-    }
+    RedisTestServer.flush();
   }
 
   private void backend(String url) throws Exception {
@@ -116,8 +101,8 @@ class RedisAuthTokenTest {
     changes.add(replace("zimbraEphemeralBackendURL", url));
     changes.add(replace("zimbraSSDBResourcePoolSize", poolSize));
     changes.add(replace("zimbraSSDBResourcePoolTimeout", poolTimeout));
-    server.modify("cn=config,cn=zimbra", changes);
-    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
+    zimbra.modify("cn=config,cn=zimbra", changes);
+    time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
     cachedDirectory.reloadConfig(cachedDirectory.now());
   }
 
@@ -132,14 +117,14 @@ class RedisAuthTokenTest {
   }
 
   private static void register(String tokenId) {
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.psetex(
           RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId)), 600_000, "v");
     }
   }
 
   private static void unregister(String tokenId) {
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.del(RedisTokenRegistry.key(false, ACCOUNT_ID, Integer.parseInt(tokenId)));
     }
   }
@@ -155,7 +140,7 @@ class RedisAuthTokenTest {
     claims.put("type", type);
     claims.put("tid", tokenId);
     claims.put("version", "carbonio");
-    return AuthTokenVerifierTest.token("0", KEY_HEX, claims);
+    return AuthTokens.token("0", KEY_HEX, claims);
   }
 
   private long accountReads() {
@@ -175,7 +160,7 @@ class RedisAuthTokenTest {
   void anLdapUrlKeepsTheLdapBehaviourIncludingTheMasterReload() throws Exception {
     backend("ldap://default");
     assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(
             ModificationType.ADD,
@@ -229,7 +214,7 @@ class RedisAuthTokenTest {
   void redisStillChecksTheAccountExists() throws Exception {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
-    server.delete("uid=user," + BASE);
+    zimbra.delete("uid=user," + BASE);
 
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
   }
@@ -238,7 +223,7 @@ class RedisAuthTokenTest {
   void aNonZimbraTokenSkipsRegistrationInBothModes() throws Exception {
     assertThat(verifier.verify(token("1", "external"))).isPresent();
 
-    backend("redis://127.0.0.1:" + RedisTestServer.closedPort());
+    backend("redis://127.0.0.1:" + Ports.closedPort());
 
     assertThat(verifier.verify(token("1", "external"))).isPresent();
     assertThat(verifier.isRevoked(token("1", "external"), false)).isFalse();
@@ -247,7 +232,7 @@ class RedisAuthTokenTest {
 
   @Test
   void aRedisOutageIsAnUnavailableErrorNeverAnEmptyResult() throws Exception {
-    backend("redis://127.0.0.1:" + RedisTestServer.closedPort());
+    backend("redis://127.0.0.1:" + Ports.closedPort());
 
     assertThatThrownBy(() -> verifier.verify(token(REDIS_ONLY_TOKEN_ID)))
         .isInstanceOf(TokenStoreUnavailableException.class);
@@ -298,7 +283,7 @@ class RedisAuthTokenTest {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(901));
     counting.reset();
     masterCounting.reset();
 
@@ -314,9 +299,9 @@ class RedisAuthTokenTest {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(600));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(600));
     cachedDirectory.reloadSessionAccount(ACCOUNT_ID);
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(301));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(301));
     counting.reset();
     masterCounting.reset();
 
@@ -370,8 +355,8 @@ class RedisAuthTokenTest {
   void theStartupCheckRefusesAnUnknownSchemeNamingTheAttributeAndTheValue() throws Exception {
     EphemeralBackendCheck check = new EphemeralBackendCheck(cachedDirectory, registry);
     check.verify();
-    backend("redis://" + "127.0.0.1:" + RedisTestServer.closedPort());
-    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
+    backend("redis://" + "127.0.0.1:" + Ports.closedPort());
+    time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
     check.verify();
     assertThat(pools).singleElement().satisfies(pool -> assertThat(pool.borrows).hasValue(0));
     backend("ldap://default");
@@ -487,7 +472,7 @@ class RedisAuthTokenTest {
   }
 
   private static void setKey(String key) {
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.psetex(key, 600_000, "v");
     }
   }
@@ -495,7 +480,7 @@ class RedisAuthTokenTest {
   @Test
   void aCalendarResourceIsRegisteredUnderTheCalresourcePrefix() throws Exception {
     backend(redisUrl());
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(ModificationType.ADD, "objectClass", "zimbraCalendarResource"));
     setKey("ACCOUNT|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
@@ -593,7 +578,7 @@ class RedisAuthTokenTest {
 
   @Test
   void ldapModeReadsTheGlobalConfigOnceForAVerificationEvenWithCachesOff() throws Exception {
-    Ticker ticker = nanos::get;
+    Ticker ticker = time.ticker();
     CachedDirectory uncached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE),

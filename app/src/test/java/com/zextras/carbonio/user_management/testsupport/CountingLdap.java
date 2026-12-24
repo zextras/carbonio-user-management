@@ -1,4 +1,4 @@
-package com.zextras.carbonio.user_management.ldap;
+package com.zextras.carbonio.user_management.testsupport;
 
 import com.unboundid.ldap.sdk.LDAPInterface;
 import com.unboundid.ldap.sdk.SearchRequest;

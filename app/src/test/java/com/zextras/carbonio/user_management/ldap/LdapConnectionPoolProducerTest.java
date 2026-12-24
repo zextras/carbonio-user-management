@@ -15,8 +15,7 @@ import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigServic
 import com.zextras.carbonio.quarkus.extensions.bootstrap.NetworkingConfigService;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.NetworkingConfig;
-import java.io.IOException;
-import java.net.ServerSocket;
+import com.zextras.carbonio.user_management.testsupport.Ports;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,7 +25,7 @@ class LdapConnectionPoolProducerTest {
 
   @Test
   void unreachableLdapDoesNotFailPoolCreationAndReadsThrowDirectoryException() throws Exception {
-    int closedPort = closedPort();
+    int closedPort = Ports.closedPort();
     NetworkingConfigService networking = mock(NetworkingConfigService.class);
     when(networking.get(NetworkingConfig.LDAP_URL))
         .thenReturn(Optional.of("ldap://127.0.0.1:" + closedPort));
@@ -111,12 +110,6 @@ class LdapConnectionPoolProducerTest {
     when(application.get(ApplicationConfig.LDAP_USERNAME)).thenReturn(username);
     when(application.get(ApplicationConfig.LDAP_PASSWORD)).thenReturn(password);
     return new LdapConnectionPoolProducer(networking, application, LdapSettings.defaults());
-  }
-
-  private static int closedPort() throws IOException {
-    try (ServerSocket socket = new ServerSocket(0)) {
-      return socket.getLocalPort();
-    }
   }
 
   private static LdapConnectionPoolProducer producerWithUrls(String url, String masterUrl) {

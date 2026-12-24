@@ -1,26 +1,29 @@
 package com.zextras.carbonio.user_management.auth;
 
+import static com.zextras.carbonio.user_management.testsupport.AuthTokens.hexData;
+import static com.zextras.carbonio.user_management.testsupport.AuthTokens.token;
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.ACCOUNT_ID;
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.KEY_HEX;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.LDAPInterface;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
 import com.unboundid.ldap.sdk.SearchRequest;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
-import com.zextras.carbonio.user_management.ldap.CountingLdap;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -29,27 +32,22 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class AuthTokenVerifierTest {
 
-  private static final String BASE = "dc=root";
-  private static final String ACCOUNT_ID = "11111111-2222-3333-4444-555555555555";
-  private static final String KEY_HEX =
-      "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
   private static final String OTHER_KEY_HEX =
       "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
   private static final long NOW = 1_800_000_000_000L;
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension final ZimbraLdap zimbra = ZimbraLdap.standard(ZimbraLdap.AUTH_TOKEN_KEY);
+  private final FakeTime time = new FakeTime();
   private AuthTokenVerifier verifier;
   private CachedDirectory cachedDirectory;
   private CountingLdap counting;
   private CountingLdap masterCounting;
-  private final AtomicLong nanos = new AtomicLong();
 
   private Optional<AuthTokenVerifier.VerifiedToken> verify(String token) {
     return verifier.verify(token);
@@ -57,44 +55,26 @@ class AuthTokenVerifierTest {
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraAuthTokenKey: 0:1600000000000:" + KEY_HEX);
-    server.add(
-        "dn: uid=user," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: user",
-        "zimbraId: " + ACCOUNT_ID,
+    zimbra.account(
+        "user",
+        ACCOUNT_ID,
         "zimbraMailDeliveryAddress: user@example.com",
         "zimbraAuthTokens: 12345|" + (NOW + 3_600_000) + "|carbonio",
         "zimbraAuthTokenValidityValue: 2");
-    counting = new CountingLdap(server.getConnectionPool(1));
-    masterCounting = new CountingLdap(server.getConnectionPool(1));
+    counting = zimbra.counting();
+    masterCounting = zimbra.master();
     buildVerifier(900);
   }
 
   private void buildVerifier(long ttlSeconds) {
     LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
-    Ticker ticker = () -> nanos.get();
+    Ticker ticker = time.ticker();
     CachedDirectory cached =
         new CachedDirectory(
             directory, TestCacheSettings.of(ttlSeconds, ticker), ticker, LdapSettings.defaults());
     cachedDirectory = cached;
     verifier =
         new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
-  }
-
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
   }
 
   @Test
@@ -169,14 +149,14 @@ class AuthTokenVerifierTest {
 
   @Test
   void rejectsTokensOfDeletedAccounts() throws Exception {
-    server.delete("uid=user," + BASE);
+    zimbra.delete("uid=user," + BASE);
 
     assertThat(verify(token("0", KEY_HEX, claims()))).isEmpty();
   }
 
   @Test
   void picksUpARotatedKeyImmediately() throws Exception {
-    server.modify(
+    zimbra.modify(
         "cn=config,cn=zimbra",
         new Modification(
             ModificationType.ADD, "zimbraAuthTokenKey", "1:1700000000000:" + OTHER_KEY_HEX));
@@ -197,8 +177,8 @@ class AuthTokenVerifierTest {
   void reloadsTheConfigOnceWhenTheKeyVersionIsUnknownThenSucceeds() throws Exception {
     verify(token("0", KEY_HEX, claims()));
     counting.reset();
-    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
-    server.modify(
+    time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
+    zimbra.modify(
         "cn=config,cn=zimbra",
         new Modification(
             ModificationType.ADD, "zimbraAuthTokenKey", "1:1700000000000:" + OTHER_KEY_HEX));
@@ -214,7 +194,7 @@ class AuthTokenVerifierTest {
   void rejectsAKeyVersionStillUnknownAfterOneReload() {
     verify(token("0", KEY_HEX, claims()));
     counting.reset();
-    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
+    time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
 
     assertThat(verify(token("7", OTHER_KEY_HEX, claims()))).isEmpty();
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
@@ -224,7 +204,7 @@ class AuthTokenVerifierTest {
   void doesNotReloadForANonNumericKeyVersion() {
     verify(token("0", KEY_HEX, claims()));
     counting.reset();
-    nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
+    time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
 
     assertThat(verify("x_" + "a".repeat(40) + "_00")).isEmpty();
     assertThat(counting.reads("cn=config,cn=zimbra")).isZero();
@@ -246,7 +226,7 @@ class AuthTokenVerifierTest {
   }
 
   private void register(String tokenId) throws Exception {
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(
             ModificationType.ADD,
@@ -298,7 +278,7 @@ class AuthTokenVerifierTest {
     String other = token("0", KEY_HEX, claimsWith("67890", "2"));
     assertThat(verify(loggedOut)).isPresent();
     assertThat(verify(other)).isPresent();
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
         new Modification(
@@ -306,7 +286,7 @@ class AuthTokenVerifierTest {
 
     assertThat(verify(loggedOut)).isPresent();
     assertThat(verify(other)).isPresent();
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(901));
 
     assertThat(verify(loggedOut)).isEmpty();
     assertThat(verify(other)).isPresent();
@@ -317,7 +297,7 @@ class AuthTokenVerifierTest {
     register("67890");
     CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
-    counting = new CountingLdap(gateAccountReads(server.getConnectionPool(1), entered, release));
+    counting = new CountingLdap(gateAccountReads(zimbra.pool(1), entered, release));
     buildVerifier(900);
     String first = token("0", KEY_HEX, claims());
     String second = token("0", KEY_HEX, claimsWith("67890", "2"));
@@ -388,7 +368,7 @@ class AuthTokenVerifierTest {
   @Test
   void invalidatesTheCachedAccountWhenTheReloadFindsNone() throws Exception {
     assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    server.delete("uid=user," + BASE);
+    zimbra.delete("uid=user," + BASE);
 
     assertThat(verify(token("0", KEY_HEX, claimsWith("54321", "2")))).isEmpty();
     assertThat(verify(token("0", KEY_HEX, claims()))).isEmpty();
@@ -408,14 +388,14 @@ class AuthTokenVerifierTest {
   void aTokenDeregisteredInLdapIsRejectedOnceTheCachedAccountIsRefreshed() throws Exception {
     String token = token("0", KEY_HEX, claims());
     assertThat(verify(token)).isPresent();
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
         new Modification(
             ModificationType.ADD, "zimbraAuthTokens", "99|" + (NOW + 1) + "|carbonio"));
 
     assertThat(verify(token)).isPresent();
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(901));
 
     assertThat(verify(token)).isEmpty();
   }
@@ -455,11 +435,11 @@ class AuthTokenVerifierTest {
   @Test
   void rereadsTheAccountAfterTheTtl() {
     verify(token("0", KEY_HEX, claims()));
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(899));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(899));
     verify(token("0", KEY_HEX, claims()));
     assertThat(accountReads()).isEqualTo(1);
 
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(2));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(2));
     verify(token("0", KEY_HEX, claims()));
     assertThat(accountReads()).isEqualTo(2);
   }
@@ -473,28 +453,5 @@ class AuthTokenVerifierTest {
     claims.put("vv", "2");
     claims.put("version", "carbonio");
     return claims;
-  }
-
-  static String token(String version, String keyHex, Map<String, String> claims) {
-    String data = hexData(claims);
-    return version
-        + "_"
-        + AuthTokenVerifier.hmacHex(data, HexFormat.of().parseHex(keyHex))
-        + "_"
-        + data;
-  }
-
-  private static String hexData(Map<String, String> claims) {
-    StringBuilder encoded = new StringBuilder();
-    claims.forEach(
-        (name, value) ->
-            encoded
-                .append(name)
-                .append('=')
-                .append(value.length())
-                .append(':')
-                .append(value)
-                .append(';'));
-    return HexFormat.of().formatHex(encoded.toString().getBytes(StandardCharsets.UTF_8));
   }
 }

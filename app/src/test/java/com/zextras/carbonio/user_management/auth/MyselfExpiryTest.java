@@ -4,11 +4,11 @@
 
 package com.zextras.carbonio.user_management.auth;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.ACCOUNT_ID;
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
@@ -16,87 +16,46 @@ import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.AccountResolver;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
-import com.zextras.carbonio.user_management.ldap.CountingLdap;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.ldap.LdapUserDirectory;
 import com.zextras.carbonio.user_management.service.UserService;
+import com.zextras.carbonio.user_management.testsupport.AuthTokens;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class MyselfExpiryTest {
 
-  private static final String BASE = "dc=root";
-  private static final String ACCOUNT_ID = "11111111-2222-3333-4444-555555555555";
-  private static final String KEY_HEX =
-      "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
   private static final long T0_MILLIS = 1_800_000_000_000L;
   private static final long TTL_SECONDS = 900;
 
-  private InMemoryDirectoryServer server;
-  private final AtomicLong nanos = new AtomicLong();
+  @RegisterExtension final ZimbraLdap zimbra = ZimbraLdap.standard(ZimbraLdap.AUTH_TOKEN_KEY);
+  private final FakeTime time = new FakeTime();
   private LdapUserDirectory directory;
   private UserService service;
   private UserMyselfCache myselfCache;
   private CountingLdap counting;
 
-  private final Clock clock =
-      new Clock() {
-        @Override
-        public ZoneId getZone() {
-          return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-          return this;
-        }
-
-        @Override
-        public Instant instant() {
-          return Instant.ofEpochMilli(millis());
-        }
-
-        @Override
-        public long millis() {
-          return T0_MILLIS + TimeUnit.NANOSECONDS.toMillis(nanos.get());
-        }
-      };
+  private final Clock clock = time.clock();
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraAuthTokenKey: 0:1600000000000:" + KEY_HEX);
-    server.add(
-        "dn: uid=user," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: user",
-        "zimbraId: " + ACCOUNT_ID,
+    zimbra.account(
+        "user",
+        ACCOUNT_ID,
         "zimbraMailDeliveryAddress: user@example.com",
         "zimbraAuthTokens: 12345|" + (T0_MILLIS + 7_200_000) + "|carbonio",
         "zimbraAuthTokenValidityValue: 2");
 
-    counting = new CountingLdap(server.getConnectionPool(1));
-    Ticker ticker = nanos::get;
+    counting = zimbra.counting();
+    Ticker ticker = time.ticker();
     CachedDirectory cached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap(), BASE),
@@ -115,28 +74,16 @@ class MyselfExpiryTest {
             LdapSettings.defaults());
   }
 
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
-  }
-
   private String token() {
     return token("12345");
   }
 
   private String token(String tokenId) {
-    Map<String, String> claims = new LinkedHashMap<>();
-    claims.put("id", ACCOUNT_ID);
-    claims.put("exp", Long.toString(T0_MILLIS + 7_200_000));
-    claims.put("type", "zimbra");
-    claims.put("tid", tokenId);
-    claims.put("vv", "2");
-    claims.put("version", "carbonio");
-    return AuthTokenVerifierTest.token("0", KEY_HEX, claims);
+    return AuthTokens.zimbra(ACCOUNT_ID, tokenId, T0_MILLIS + 7_200_000);
   }
 
   private void advanceSeconds(long seconds) {
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(seconds));
+    time.advanceNanos(TimeUnit.SECONDS.toNanos(seconds));
   }
 
   @Test
@@ -168,7 +115,7 @@ class MyselfExpiryTest {
   @Test
   void aLoggedOutTokenKeepsBeingServedUntilItsMyselfEntryExpiresThenIsRejectedAndTheOtherStays()
       throws Exception {
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(
             ModificationType.ADD,
@@ -178,7 +125,7 @@ class MyselfExpiryTest {
     String other = token("67890");
     assertThat(service.getUserMyself(loggedOut)).isPresent();
     assertThat(service.getUserMyself(other)).isPresent();
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
         new Modification(
@@ -197,7 +144,7 @@ class MyselfExpiryTest {
 
   @Test
   void aSecondTokenOfTheSameUserIsServedWithoutAnotherAccountRead() throws Exception {
-    server.modify(
+    zimbra.modify(
         "uid=user," + BASE,
         new Modification(
             ModificationType.ADD,

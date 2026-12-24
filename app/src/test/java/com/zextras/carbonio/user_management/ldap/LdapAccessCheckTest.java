@@ -11,9 +11,9 @@ import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.SimpleBindRequest;
 import com.unboundid.ldap.sdk.SingleServerSet;
 import com.zextras.carbonio.user_management.logging.LogCapture;
-import java.io.IOException;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.Ports;
 import java.net.InetAddress;
-import java.net.ServerSocket;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -100,7 +100,7 @@ class LdapAccessCheckTest {
   void unreachableLdapFailsWithTheReadThatFailed() throws Exception {
     LDAPConnectionPool pool =
         new LDAPConnectionPool(
-            new SingleServerSet("127.0.0.1", freePort()),
+            new SingleServerSet("127.0.0.1", Ports.closedPort()),
             new SimpleBindRequest(USER_MANAGEMENT_DN, PASSWORD),
             0,
             1,
@@ -219,7 +219,7 @@ class LdapAccessCheckTest {
   @Test
   void anUnreachableMasterLogsOneErrorAndLetsStartupContinue() throws Exception {
     readableMain();
-    LDAPConnectionPool unreachable = unreachableMaster(freePort());
+    LDAPConnectionPool unreachable = unreachableMaster(Ports.closedPort());
 
     try (LogCapture logs = new LogCapture()) {
       assertThatCode(
@@ -240,7 +240,7 @@ class LdapAccessCheckTest {
   @Test
   void aMasterThatStartsAnsweringAfterStartupServesReloadsWithoutRestart() throws Exception {
     readableMain();
-    int masterPort = freePort();
+    int masterPort = Ports.closedPort();
     LDAPConnectionPool master = unreachableMaster(masterPort);
     LdapAccessCheck check = new LdapAccessCheck(pool(server, PASSWORD), master, USER_MANAGEMENT_DN);
     check.verify();
@@ -346,9 +346,4 @@ class LdapAccessCheckTest {
     server.add(lines);
   }
 
-  private static int freePort() throws IOException {
-    try (ServerSocket socket = new ServerSocket(0)) {
-      return socket.getLocalPort();
-    }
-  }
 }

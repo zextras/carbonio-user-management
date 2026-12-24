@@ -1,10 +1,9 @@
 package com.zextras.carbonio.user_management.ldap;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.interceptor.InMemoryInterceptedSearchRequest;
 import com.unboundid.ldap.listener.interceptor.InMemoryInterceptedSimpleBindRequest;
 import com.unboundid.ldap.listener.interceptor.InMemoryOperationInterceptor;
@@ -12,6 +11,7 @@ import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.ResultCode;
 import com.unboundid.ldap.sdk.SearchScope;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -19,12 +19,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class LdapPoolBehaviorTest {
 
-  private static final String BASE = "dc=root";
   private static final String BIND_DN = "cn=bind";
 
   private final AtomicInteger binds = new AtomicInteger();
@@ -32,45 +31,39 @@ class LdapPoolBehaviorTest {
   private volatile CountDownLatch holdSearches = new CountDownLatch(0);
   private final AtomicInteger dropSearches = new AtomicInteger();
   private volatile long sleepMillis;
-  private InMemoryDirectoryServer server;
+
+  @RegisterExtension
+  final ZimbraLdap zimbra =
+      ZimbraLdap.rootOnly()
+          .configure(config -> config.addAdditionalBindCredentials(BIND_DN, "secret"))
+          .interceptor(
+              new InMemoryOperationInterceptor() {
+                @Override
+                public void processSimpleBindRequest(InMemoryInterceptedSimpleBindRequest request) {
+                  binds.incrementAndGet();
+                }
+
+                @Override
+                public void processSearchRequest(InMemoryInterceptedSearchRequest request) {
+                  searches.incrementAndGet();
+                  if (dropSearches.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                    restartTheServerDroppingEveryConnection();
+                    return;
+                  }
+                  try {
+                    holdSearches.await(10, TimeUnit.SECONDS);
+                    Thread.sleep(sleepMillis);
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                }
+            });
   private LDAPConnectionPool pool;
-
-  @BeforeEach
-  void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE);
-    config.setSchema(null);
-    config.addAdditionalBindCredentials(BIND_DN, "secret");
-    config.addInMemoryOperationInterceptor(
-        new InMemoryOperationInterceptor() {
-          @Override
-          public void processSimpleBindRequest(InMemoryInterceptedSimpleBindRequest request) {
-            binds.incrementAndGet();
-          }
-
-          @Override
-          public void processSearchRequest(InMemoryInterceptedSearchRequest request) {
-            searches.incrementAndGet();
-            if (dropSearches.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
-              restartTheServerDroppingEveryConnection();
-              return;
-            }
-            try {
-              holdSearches.await(10, TimeUnit.SECONDS);
-              Thread.sleep(sleepMillis);
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-            }
-          }
-        });
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-  }
 
   private void restartTheServerDroppingEveryConnection() {
     try {
-      server.shutDown(true);
-      server.startListening();
+      zimbra.server().shutDown(true);
+      zimbra.server().startListening();
     } catch (LDAPException e) {
       throw new IllegalStateException(e);
     }
@@ -82,14 +75,13 @@ class LdapPoolBehaviorTest {
     if (pool != null) {
       pool.close();
     }
-    server.shutDown(true);
   }
 
   private LDAPConnectionPool pool(int size, long responseTimeoutMillis, long maxWaitMillis)
       throws LDAPException {
     pool =
         LdapConnectionPoolProducer.newPool(
-            "ldap://127.0.0.1:" + server.getListenPort(),
+            "ldap://127.0.0.1:" + zimbra.port(),
             BIND_DN,
             "secret",
             false,

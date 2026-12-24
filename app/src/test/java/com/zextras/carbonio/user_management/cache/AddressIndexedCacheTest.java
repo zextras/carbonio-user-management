@@ -8,70 +8,34 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.testsupport.Concurrency;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Supplier;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class AddressIndexedCacheTest {
 
-  private final List<Thread> started = new CopyOnWriteArrayList<>();
-  private final ExecutorService threads =
-      Executors.newCachedThreadPool(
-          task -> {
-            Thread thread = new Thread(task);
-            thread.setDaemon(true);
-            started.add(thread);
-            return thread;
-          });
-
-  @AfterEach
-  void stopThreads() {
-    threads.shutdownNow();
-  }
-
-  private <T> CompletableFuture<T> onThread(Supplier<T> task) {
-    return CompletableFuture.supplyAsync(task, threads);
-  }
-
-  private CompletableFuture<Void> onThread(Runnable task) {
-    return CompletableFuture.runAsync(task, threads);
-  }
-
-  private void awaitBlocked(int count) throws InterruptedException {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (started.stream()
-            .map(Thread::getState)
-            .filter(s -> s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING)
-            .count()
-        < count) {
-      if (System.nanoTime() > deadline) {
-        throw new AssertionError("the threads did not block in time");
-      }
-      Thread.sleep(10);
-    }
-  }
+  @RegisterExtension final Concurrency concurrency = new Concurrency();
 
   private record Account(String name, List<String> addresses) {}
 
-  private final AtomicLong now = new AtomicLong();
+  private final FakeTime time = new FakeTime();
 
   private AddressIndexedCache<Account> cache(long maxEntries) {
     return new AddressIndexedCache<>(
-        TestCacheSettings.of(100, maxEntries, now::get), now::get, Account::addresses);
+        TestCacheSettings.of(100, maxEntries, time.ticker()), time.ticker(), Account::addresses);
   }
 
   @Test
@@ -104,7 +68,7 @@ class AddressIndexedCacheTest {
     AddressIndexedCache<Account> cache = cache(10);
     cache.put("id-1", new Account("a", List.of("a@x.com")));
 
-    now.set(TimeUnit.SECONDS.toNanos(101));
+    time.setNanos(TimeUnit.SECONDS.toNanos(101));
 
     assertThat(cache.getById("id-1")).isEmpty();
     assertThat(cache.getByAddress("a@x.com")).isEmpty();
@@ -162,19 +126,20 @@ class AddressIndexedCacheTest {
     CountDownLatch slowStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     try {
-      onThread(
+      concurrency.onThread(
           () ->
               cache.get(
                   "Aa",
                   k -> {
                     slowStarted.countDown();
-                    TtlCacheTest.await(release);
+                    Concurrency.await(release);
                     return new Account("slow", List.of("slow@x.com"));
                   }));
       assertThat(slowStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
       CompletableFuture<Account> other =
-          onThread(() -> cache.get("BB", k -> new Account("fast", List.of("fast@x.com"))));
+          concurrency.onThread(
+              () -> cache.get("BB", k -> new Account("fast", List.of("fast@x.com"))));
 
       assertThat(other.get(2, TimeUnit.SECONDS).name()).isEqualTo("fast");
     } finally {
@@ -190,17 +155,17 @@ class AddressIndexedCacheTest {
     List<CompletableFuture<Account>> results = new ArrayList<>();
     for (int i = 0; i < 16; i++) {
       results.add(
-          onThread(
+          concurrency.onThread(
               () ->
                   cache.get(
                       "id-1",
                       k -> {
                         calls.incrementAndGet();
-                        TtlCacheTest.await(release);
+                        Concurrency.await(release);
                         return new Account("a", List.of("a@x.com", "b@x.com"));
                       })));
     }
-    awaitBlocked(16);
+    concurrency.awaitBlocked(16);
     release.countDown();
 
     Account first = results.get(0).get(5, TimeUnit.SECONDS);
@@ -219,17 +184,17 @@ class AddressIndexedCacheTest {
     List<CompletableFuture<Account>> results = new ArrayList<>();
     for (int i = 0; i < 8; i++) {
       results.add(
-          onThread(
+          concurrency.onThread(
               () ->
                   cache.get(
                       "id-1",
                       k -> {
                         calls.incrementAndGet();
-                        TtlCacheTest.await(release);
+                        Concurrency.await(release);
                         throw new DirectoryException("boom", null);
                       })));
     }
-    awaitBlocked(8);
+    concurrency.awaitBlocked(8);
     release.countDown();
 
     for (CompletableFuture<Account> result : results) {
@@ -248,21 +213,21 @@ class AddressIndexedCacheTest {
   void aWaiterWhoseLeaderNeverFinishesFailsWithinTheBudgetWithoutLoading() throws Exception {
     AddressIndexedCache<Account> cache =
         new AddressIndexedCache<>(
-            TestCacheSettings.of(100, 10, now::get),
-            now::get,
+            TestCacheSettings.of(100, 10, time.ticker()),
+            time.ticker(),
             Account::addresses,
             Duration.ofMillis(300));
     CountDownLatch leaderStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicInteger waiterLoads = new AtomicInteger();
     try {
-      onThread(
+      concurrency.onThread(
           () ->
               cache.get(
                   "id-1",
                   k -> {
                     leaderStarted.countDown();
-                    TtlCacheTest.await(release);
+                    Concurrency.await(release);
                     return new Account("a", List.of("a@x.com"));
                   }));
       assertThat(leaderStarted.await(5, TimeUnit.SECONDS)).isTrue();
@@ -291,9 +256,9 @@ class AddressIndexedCacheTest {
     AddressIndexedCache<Account> cache = cache(10);
     cache.get("id-1", k -> new Account("a", List.of("a@x.com")));
 
-    now.set(TimeUnit.SECONDS.toNanos(99));
+    time.setNanos(TimeUnit.SECONDS.toNanos(99));
     assertThat(cache.getByAddress("a@x.com")).isPresent();
-    now.set(TimeUnit.SECONDS.toNanos(101));
+    time.setNanos(TimeUnit.SECONDS.toNanos(101));
     assertThat(cache.getById("id-1")).isEmpty();
     assertThat(cache.indexSize()).isZero();
   }
@@ -304,13 +269,13 @@ class AddressIndexedCacheTest {
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     CompletableFuture<Account> load =
-        onThread(
+        concurrency.onThread(
             () ->
                 cache.get(
                     "id-1",
                     k -> {
                       started.countDown();
-                      TtlCacheTest.await(release);
+                      Concurrency.await(release);
                       return new Account("old", List.of("old@x.com"));
                     }));
     assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();

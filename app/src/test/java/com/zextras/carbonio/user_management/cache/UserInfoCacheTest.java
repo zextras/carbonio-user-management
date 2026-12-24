@@ -8,12 +8,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.record.UserInfo;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -21,13 +21,12 @@ class UserInfoCacheTest {
 
   private static final long DEFAULT_TTL_SECONDS = 900;
 
-  private AtomicLong currentTime;
+  private final FakeTime time = new FakeTime();
   private UserInfoCache cache;
 
   @BeforeEach
   void setUp() {
-    currentTime = new AtomicLong(0);
-    Ticker ticker = currentTime::get;
+    Ticker ticker = time.ticker();
     cache = new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, ticker), ticker);
   }
 
@@ -76,12 +75,12 @@ class UserInfoCacheTest {
     putDefault(cache, user);
 
     // TTL - 100s → still in cache (both access paths)
-    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS - 100));
+    time.setNanos(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS - 100));
     assertThat(cache.getByUserId("user-1")).contains(user);
     assertThat(cache.getByEmail("user@example.com")).contains(user);
 
     // TTL + 1s → expired (both access paths)
-    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
     assertThat(cache.getByUserId("user-1")).isEmpty();
     assertThat(cache.getByEmail("user@example.com")).isEmpty();
   }
@@ -101,7 +100,7 @@ class UserInfoCacheTest {
   void emailIndexSurvivesAReputAfterExpiry() {
     UserInfo user = sampleUser("user-1", "user@example.com");
     putDefault(cache, user);
-    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
     assertThat(cache.getByUserId("user-1")).isEmpty();
 
     putDefault(cache, user);
@@ -114,7 +113,7 @@ class UserInfoCacheTest {
   void holdsAtMostTheConfiguredNumberOfEntries() {
     UserInfoCache small =
         new UserInfoCache(
-            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, currentTime::get), currentTime::get);
+            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, time.ticker()), time.ticker());
     for (int i = 0; i < 10; i++) {
       putDefault(small, sampleUser("user-" + i, "user" + i + "@example.com"));
     }
@@ -142,7 +141,7 @@ class UserInfoCacheTest {
     UserInfo user1 = sampleUser("user-1", "user@example.com");
     putDefault(cache, user1);
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS - 100));
+    time.setNanos(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS - 100));
 
     UserInfo user1Updated =
         new UserInfo(
@@ -158,11 +157,11 @@ class UserInfoCacheTest {
     putDefault(cache, user1Updated);
 
     // TTL + 1s from original put, but only 101s from re-put → still alive
-    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
     assertThat(cache.getByUserId("user-1")).contains(user1Updated);
 
     // 2 TTL + 1s from original put, TTL + 101s from re-put → expired
-    currentTime.set(TimeUnit.SECONDS.toNanos(2 * DEFAULT_TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(2 * DEFAULT_TTL_SECONDS + 1));
     assertThat(cache.getByUserId("user-1")).isEmpty();
   }
 
@@ -174,7 +173,7 @@ class UserInfoCacheTest {
   @Test
   void isCacheEnabled_returnsFalseWhenTtlZero() {
     UserInfoCache zeroCache =
-        new UserInfoCache(TestCacheSettings.of(0, currentTime::get), currentTime::get);
+        new UserInfoCache(TestCacheSettings.of(0, time.ticker()), time.ticker());
 
     assertThat(zeroCache.isCacheEnabled()).isFalse();
   }
@@ -182,7 +181,7 @@ class UserInfoCacheTest {
   @Test
   void isCacheEnabled_returnsFalseWhenTtlNegative() {
     UserInfoCache negative =
-        new UserInfoCache(TestCacheSettings.of(-1, currentTime::get), currentTime::get);
+        new UserInfoCache(TestCacheSettings.of(-1, time.ticker()), time.ticker());
 
     assertThat(negative.isCacheEnabled()).isFalse();
   }
@@ -192,15 +191,15 @@ class UserInfoCacheTest {
     long customTtlSeconds = 21600;
     UserInfoCache customCache =
         new UserInfoCache(
-            TestCacheSettings.of(customTtlSeconds, currentTime::get), currentTime::get);
+            TestCacheSettings.of(customTtlSeconds, time.ticker()), time.ticker());
 
     customCache.put(
         sampleUser("user-1", "u@x.com"), List.of(), Duration.ofSeconds(customTtlSeconds));
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(customTtlSeconds - 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(customTtlSeconds - 1));
     assertThat(customCache.getByUserId("user-1")).isPresent();
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(customTtlSeconds + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(customTtlSeconds + 1));
     assertThat(customCache.getByUserId("user-1")).isEmpty();
   }
 
@@ -231,7 +230,7 @@ class UserInfoCacheTest {
   void expiryDropsAllTheAddressesOfTheEntry() {
     putDefault(cache, sampleUser("user-1", "user@example.com"), List.of("alias@example.com"));
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(DEFAULT_TTL_SECONDS + 1));
 
     assertThat(cache.getByEmail("alias@example.com")).isEmpty();
     assertThat(cache.getByUserId("user-1")).isEmpty();
@@ -241,7 +240,7 @@ class UserInfoCacheTest {
   void evictionDropsAllTheAddressesOfTheEntry() {
     UserInfoCache small =
         new UserInfoCache(
-            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 1, currentTime::get), currentTime::get);
+            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 1, time.ticker()), time.ticker());
     for (int i = 0; i < 10; i++) {
       putDefault(
           small,

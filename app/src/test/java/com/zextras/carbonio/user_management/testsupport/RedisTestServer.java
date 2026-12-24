@@ -4,8 +4,6 @@
 
 package com.zextras.carbonio.user_management.testsupport;
 
-import java.io.IOException;
-import java.net.ServerSocket;
 import org.testcontainers.containers.GenericContainer;
 import redis.clients.jedis.Jedis;
 
@@ -45,6 +43,16 @@ public final class RedisTestServer {
     return new Jedis(host(), port());
   }
 
+  public static Jedis client() {
+    return connect();
+  }
+
+  public static void flush() {
+    try (Jedis jedis = connect()) {
+      jedis.flushAll();
+    }
+  }
+
   public static synchronized void pause() {
     GenericContainer<?> redis = container();
     redis.getDockerClient().pauseContainerCmd(redis.getContainerId()).exec();
@@ -65,14 +73,6 @@ public final class RedisTestServer {
           new redis.clients.jedis.params.ClientKillParams()
               .type(redis.clients.jedis.args.ClientType.NORMAL)
               .skipMe(redis.clients.jedis.params.ClientKillParams.SkipMe.YES));
-    }
-  }
-
-  public static int closedPort() {
-    try (ServerSocket socket = new ServerSocket(0)) {
-      return socket.getLocalPort();
-    } catch (IOException e) {
-      throw new IllegalStateException(e);
     }
   }
 }

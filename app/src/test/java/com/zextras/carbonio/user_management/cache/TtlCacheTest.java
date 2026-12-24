@@ -8,65 +8,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
+import com.zextras.carbonio.user_management.testsupport.Concurrency;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Supplier;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class TtlCacheTest {
 
-  private final List<Thread> started = new CopyOnWriteArrayList<>();
-  private final ExecutorService threads =
-      Executors.newCachedThreadPool(
-          task -> {
-            Thread thread = new Thread(task);
-            thread.setDaemon(true);
-            started.add(thread);
-            return thread;
-          });
+  @RegisterExtension final Concurrency concurrency = new Concurrency();
 
-  @AfterEach
-  void stopThreads() {
-    threads.shutdownNow();
-  }
-
-  private <T> CompletableFuture<T> onThread(Supplier<T> task) {
-    return CompletableFuture.supplyAsync(task, threads);
-  }
-
-  private CompletableFuture<Void> onThread(Runnable task) {
-    return CompletableFuture.runAsync(task, threads);
-  }
-
-  private void awaitBlocked(int count) throws InterruptedException {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (started.stream()
-            .map(Thread::getState)
-            .filter(s -> s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING)
-            .count()
-        < count) {
-      if (System.nanoTime() > deadline) {
-        throw new AssertionError("the threads did not block in time");
-      }
-      Thread.sleep(10);
-    }
-  }
-
-  private final AtomicLong now = new AtomicLong();
+  private final FakeTime time = new FakeTime();
 
   private TtlCache<String, String> cache() {
-    return new TtlCache<>(TestCacheSettings.of(100, 1000, now::get), now::get);
+    return new TtlCache<>(TestCacheSettings.of(100, 1000, time.ticker()), time.ticker());
   }
 
   @Test
@@ -76,18 +38,18 @@ class TtlCacheTest {
     CountDownLatch slowStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     try {
-      onThread(
+      concurrency.onThread(
           () ->
               cache.get(
                   "Aa",
                   k -> {
                     slowStarted.countDown();
-                    await(release);
+                    Concurrency.await(release);
                     return "slow";
                   }));
       assertThat(slowStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
-      CompletableFuture<String> other = onThread(() -> cache.get("BB", k -> "fast"));
+      CompletableFuture<String> other = concurrency.onThread(() -> cache.get("BB", k -> "fast"));
 
       assertThat(other.get(2, TimeUnit.SECONDS)).isEqualTo("fast");
     } finally {
@@ -104,17 +66,17 @@ class TtlCacheTest {
     List<CompletableFuture<String>> results = new ArrayList<>();
     for (int i = 0; i < threads; i++) {
       results.add(
-          onThread(
+          concurrency.onThread(
               () ->
                   cache.get(
                       "k",
                       k -> {
                         calls.incrementAndGet();
-                        await(release);
+                        Concurrency.await(release);
                         return "v";
                       })));
     }
-    awaitBlocked(threads);
+    concurrency.awaitBlocked(threads);
     release.countDown();
 
     for (CompletableFuture<String> result : results) {
@@ -131,17 +93,17 @@ class TtlCacheTest {
     List<CompletableFuture<String>> results = new ArrayList<>();
     for (int i = 0; i < 8; i++) {
       results.add(
-          onThread(
+          concurrency.onThread(
               () ->
                   cache.get(
                       "k",
                       k -> {
                         calls.incrementAndGet();
-                        await(release);
+                        Concurrency.await(release);
                         throw new DirectoryException("boom", null);
                       })));
     }
-    awaitBlocked(8);
+    concurrency.awaitBlocked(8);
     release.countDown();
 
     for (CompletableFuture<String> result : results) {
@@ -157,18 +119,21 @@ class TtlCacheTest {
   @Test
   void aWaiterWhoseLeaderNeverFinishesFailsWithinTheBudgetWithoutLoading() throws Exception {
     TtlCache<String, String> cache =
-        new TtlCache<>(TestCacheSettings.of(100, 1000, now::get), now::get, Duration.ofMillis(300));
+        new TtlCache<>(
+            TestCacheSettings.of(100, 1000, time.ticker()),
+            time.ticker(),
+            Duration.ofMillis(300));
     CountDownLatch leaderStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicInteger waiterLoads = new AtomicInteger();
     try {
-      onThread(
+      concurrency.onThread(
           () ->
               cache.get(
                   "k",
                   k -> {
                     leaderStarted.countDown();
-                    await(release);
+                    Concurrency.await(release);
                     return "v";
                   }));
       assertThat(leaderStarted.await(5, TimeUnit.SECONDS)).isTrue();
@@ -195,7 +160,7 @@ class TtlCacheTest {
   @Test
   void nullLoadsAreNotCachedButEmptyOptionalsAre() {
     TtlCache<String, Optional<String>> cache =
-        new TtlCache<>(TestCacheSettings.of(100, 1000, now::get), now::get);
+        new TtlCache<>(TestCacheSettings.of(100, 1000, time.ticker()), time.ticker());
     AtomicInteger calls = new AtomicInteger();
 
     cache.get(
@@ -231,16 +196,16 @@ class TtlCacheTest {
     TtlCache<String, String> cache = cache();
     cache.get("k", k -> "v1");
 
-    now.set(TimeUnit.SECONDS.toNanos(99));
+    time.setNanos(TimeUnit.SECONDS.toNanos(99));
     assertThat(cache.get("k", k -> "v2")).isEqualTo("v1");
-    now.set(TimeUnit.SECONDS.toNanos(101));
+    time.setNanos(TimeUnit.SECONDS.toNanos(101));
     assertThat(cache.get("k", k -> "v2")).isEqualTo("v2");
   }
 
   @Test
   void aNonPositiveTtlLoadsEveryTimeAndCachesNothing() {
     TtlCache<String, String> cache =
-        new TtlCache<>(TestCacheSettings.of(0, 1000, now::get), now::get);
+        new TtlCache<>(TestCacheSettings.of(0, 1000, time.ticker()), time.ticker());
     AtomicInteger calls = new AtomicInteger();
 
     cache.get("k", k -> "v" + calls.incrementAndGet());
@@ -253,7 +218,7 @@ class TtlCacheTest {
   @Test
   void theCacheHoldsAtMostMaxEntries() {
     TtlCache<String, String> cache =
-        new TtlCache<>(TestCacheSettings.of(100, 2, now::get), now::get);
+        new TtlCache<>(TestCacheSettings.of(100, 2, time.ticker()), time.ticker());
     for (int i = 0; i < 50; i++) {
       cache.get("k" + i, k -> "v");
     }
@@ -271,13 +236,13 @@ class TtlCacheTest {
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     CompletableFuture<String> load =
-        onThread(
+        concurrency.onThread(
             () ->
                 cache.get(
                     "k",
                     k -> {
                       started.countDown();
-                      await(release);
+                      Concurrency.await(release);
                       return "stale";
                     }));
     assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
@@ -287,13 +252,5 @@ class TtlCacheTest {
 
     assertThat(load.get(5, TimeUnit.SECONDS)).isEqualTo("stale");
     assertThat(cache.getIfPresent("k")).isNull();
-  }
-
-  static void await(CountDownLatch latch) {
-    try {
-      latch.await(30, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
   }
 }

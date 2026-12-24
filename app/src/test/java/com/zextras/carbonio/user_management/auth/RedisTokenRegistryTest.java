@@ -10,6 +10,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.auth.RedisTokenRegistry.RetiredException;
 import com.zextras.carbonio.user_management.logging.LogCapture;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import com.zextras.carbonio.user_management.testsupport.Ports;
 import com.zextras.carbonio.user_management.testsupport.RedisTestServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +20,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import redis.clients.jedis.Jedis;
@@ -36,9 +37,7 @@ class RedisTokenRegistryTest {
     for (AutoCloseable closeable : toClose) {
       closeable.close();
     }
-    try (Jedis jedis = RedisTestServer.connect()) {
-      jedis.flushAll();
-    }
+    RedisTestServer.flush();
   }
 
   private static AuthTokenClaims token(int tokenId) {
@@ -70,7 +69,7 @@ class RedisTokenRegistryTest {
   @Test
   void aTokenIsRegisteredWhenItsKeyExistsWhateverTheValue() {
     RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.set("ACCOUNT|" + ACCOUNT + "|zimbraAuthTokens|42", "8.8.15");
     }
 
@@ -81,7 +80,7 @@ class RedisTokenRegistryTest {
   @Test
   void theKeyIsCaseSensitiveAndAccountScoped() {
     RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.set("account|" + ACCOUNT + "|zimbraAuthTokens|42", "v");
       jedis.set("Account|" + ACCOUNT + "|zimbraAuthTokens|42", "v");
       jedis.set("ACCOUNT|99999999-2222-3333-4444-555555555555|zimbraAuthTokens|42", "v");
@@ -93,7 +92,7 @@ class RedisTokenRegistryTest {
   @Test
   void aCalendarResourceUsesTheCalresourcePrefix() {
     RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.set("CALRESOURCE|" + ACCOUNT + "|zimbraAuthTokens|42", "v");
     }
 
@@ -104,7 +103,7 @@ class RedisTokenRegistryTest {
   @Test
   void aDeletedKeyIsSeenAtOnce() {
     RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.set(RedisTokenRegistry.key(false, ACCOUNT, 7), "v");
       assertThat(registry.isRegistered(false, token(7))).isTrue();
 
@@ -118,7 +117,7 @@ class RedisTokenRegistryTest {
   void anExpiredKeyIsNotRegistered() throws Exception {
     RedisTokenRegistry registry = registry();
     assertThat(registry.isRegistered(false, token(7))).isFalse();
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.psetex(RedisTokenRegistry.key(false, ACCOUNT, 7), 2_000, "v");
     }
     assertThat(registry.isRegistered(false, token(7))).isTrue();
@@ -130,7 +129,7 @@ class RedisTokenRegistryTest {
 
   @Test
   void anUnreachableRedisFailsWithTheUnavailableExceptionAfterOneRetry() {
-    Redis backend = backend(RedisTestServer.closedPort(), 8, 1_000);
+    Redis backend = backend(Ports.closedPort(), 8, 1_000);
     CountingPool pool = new CountingPool(backend);
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
     toClose.add(registry);
@@ -182,7 +181,7 @@ class RedisTokenRegistryTest {
     CountingPool pool = new CountingPool(backend);
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
     toClose.add(registry);
-    try (Jedis jedis = RedisTestServer.connect()) {
+    try (Jedis jedis = RedisTestServer.client()) {
       jedis.set(RedisTokenRegistry.key(false, ACCOUNT, 5), "v");
     }
     List<Jedis> idle = new ArrayList<>();
@@ -207,8 +206,8 @@ class RedisTokenRegistryTest {
     Redis backend = backend(RedisTestServer.port(), 8, 1_000);
     JedisPool pool = RedisTokenRegistry.newPool(backend);
     toClose.add(pool);
-    AtomicLong now = new AtomicLong(1_000_000_000L);
-    RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool, now::get);
+    FakeTime time = new FakeTime(1_000_000_000L);
+    RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool, time.ticker()::read);
     toClose.add(registry);
     try (LogCapture log = new LogCapture()) {
       assertThat(registry.isRegistered(false, token(1))).isFalse();
@@ -220,7 +219,7 @@ class RedisTokenRegistryTest {
       }
       assertThat(log.lines()).filteredOn(line -> line.startsWith("WARN")).hasSize(1);
 
-      now.addAndGet(TimeUnit.SECONDS.toNanos(29));
+      time.advanceNanos(TimeUnit.SECONDS.toNanos(29));
       assertThatThrownBy(() -> registry.isRegistered(false, token(1)))
           .isInstanceOf(TokenStoreUnavailableException.class);
       assertThat(log.lines()).filteredOn(line -> line.startsWith("WARN")).hasSize(1);
@@ -229,7 +228,7 @@ class RedisTokenRegistryTest {
       assertThat(registry.isRegistered(false, token(1))).isFalse();
       assertThat(log.lines()).noneMatch(line -> line.contains("available again"));
 
-      now.addAndGet(TimeUnit.SECONDS.toNanos(31));
+      time.advanceNanos(TimeUnit.SECONDS.toNanos(31));
       assertThat(registry.isRegistered(false, token(1))).isFalse();
       assertThat(registry.isRegistered(false, token(1))).isFalse();
       assertThat(log.lines())

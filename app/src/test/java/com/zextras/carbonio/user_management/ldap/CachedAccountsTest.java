@@ -1,24 +1,24 @@
 package com.zextras.carbonio.user_management.ldap;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.zextras.carbonio.user_management.auth.AuthTokenVerifier;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class CachedAccountsTest {
 
-  private static final String BASE = "dc=root";
   private static final String DOMAIN_ID = "d0000000-0000-0000-0000-000000000001";
   private static final String ALIAS_DOMAIN_ID = "d0000000-0000-0000-0000-000000000002";
   private static final String ONE = "a0000000-0000-0000-0000-000000000001";
@@ -26,49 +26,41 @@ class CachedAccountsTest {
   private static final String THREE = "a0000000-0000-0000-0000-000000000003";
   private static final long TTL_SECONDS = 900;
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension
+  final ZimbraLdap zimbra =
+      ZimbraLdap.standard("zimbraDefaultDomainName: example.com");
   private CountingLdap counting;
-  private AtomicLong now;
+  private final FakeTime time = new FakeTime();
   private CachedDirectory cached;
   private LdapUserDirectory directory;
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraDefaultDomainName: example.com");
-    server.add(
-        "dn: zimbraDomainName=example.com," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: example.com",
-        "zimbraId: " + DOMAIN_ID);
-    server.add(
-        "dn: zimbraDomainName=alias.example," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: alias.example",
-        "zimbraId: " + ALIAS_DOMAIN_ID,
+    zimbra.domain("example.com", DOMAIN_ID);
+    zimbra.domain(
+        "alias.example",
+        ALIAS_DOMAIN_ID,
         "zimbraDomainType: alias",
         "zimbraDomainAliasTargetId: " + DOMAIN_ID);
-    server.add(
-        "dn: cn=default," + BASE, "objectClass: zimbraCOS", "cn: default", "zimbraId: cos-1");
-    account("one", ONE, "one@example.com", "zimbraMailAlias: first@example.com");
-    account("two", TWO, "two@example.com", "zimbraOldMailAddress: older@example.com");
-    account("three", THREE, "three@example.com", "displayName: Three");
-    now = new AtomicLong(0);
-    counting = new CountingLdap(server.getConnectionPool(1));
+    zimbra.cos("default", "cos-1");
+    zimbra.account(
+        "one",
+        ONE,
+        "zimbraMailDeliveryAddress: one@example.com",
+        "zimbraMailAlias: first@example.com");
+    zimbra.account(
+        "two",
+        TWO,
+        "zimbraMailDeliveryAddress: two@example.com",
+        "zimbraOldMailAddress: older@example.com");
+    zimbra.account(
+        "three", THREE, "zimbraMailDeliveryAddress: three@example.com", "displayName: Three");
+    counting = zimbra.counting();
     cached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap(), BASE),
-            TestCacheSettings.of(TTL_SECONDS, now::get),
-            now::get,
+            TestCacheSettings.of(TTL_SECONDS, time.ticker()),
+            time.ticker(),
             LdapSettings.defaults());
     directory =
         new LdapUserDirectory(
@@ -76,22 +68,6 @@ class CachedAccountsTest {
             new AccountResolver(cached),
             new AuthTokenVerifier(cached, Clock.systemUTC()),
             Clock.systemUTC());
-  }
-
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
-  }
-
-  private void account(String uid, String id, String address, String... more) throws Exception {
-    String[] lines = new String[5 + more.length];
-    lines[0] = "dn: uid=" + uid + "," + BASE;
-    lines[1] = "objectClass: zimbraAccount";
-    lines[2] = "uid: " + uid;
-    lines[3] = "zimbraId: " + id;
-    lines[4] = "zimbraMailDeliveryAddress: " + address;
-    System.arraycopy(more, 0, lines, 5, more.length);
-    server.add(lines);
   }
 
   private long accountReads() {
@@ -179,7 +155,7 @@ class CachedAccountsTest {
   @Test
   void theInfoCacheTtlEndsWhenTheSourceEntryEnds() {
     directory.byId(ONE);
-    now.set(TimeUnit.SECONDS.toNanos(600));
+    time.setNanos(TimeUnit.SECONDS.toNanos(600));
 
     UserEntry entry = directory.byId(ONE).orElseThrow();
 
@@ -190,7 +166,7 @@ class CachedAccountsTest {
   @Test
   void aReloadStartsAFreshTtlBecauseTheDataIsFresh() {
     directory.byId(ONE);
-    now.set(TimeUnit.SECONDS.toNanos(600));
+    time.setNanos(TimeUnit.SECONDS.toNanos(600));
     cached.reloadSessionAccount(ONE);
 
     assertThat(directory.byId(ONE).orElseThrow().cacheTtl()).isEqualTo(Duration.ofSeconds(900));
@@ -199,7 +175,7 @@ class CachedAccountsTest {
   @Test
   void anExpiredAccountIsReadAgain() {
     directory.byId(ONE);
-    now.set(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
     counting.reset();
 
     directory.byId(ONE);
@@ -211,8 +187,8 @@ class CachedAccountsTest {
     CachedDirectory uncached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap(), BASE),
-            TestCacheSettings.of(ttlSeconds, now::get),
-            now::get,
+            TestCacheSettings.of(ttlSeconds, time.ticker()),
+            time.ticker(),
             LdapSettings.defaults());
     return new LdapUserDirectory(
         uncached,

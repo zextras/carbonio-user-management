@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ConfigKey;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -21,16 +22,15 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 class CacheSettingsTest {
 
   private final ApplicationConfigService configService = mock(ApplicationConfigService.class);
-  private final AtomicLong now = new AtomicLong(0);
+  private final FakeTime time = new FakeTime();
 
   private CacheSettings settings() {
-    return new CacheSettings(configService, now::get);
+    return new CacheSettings(configService, time.ticker());
   }
 
   @Test
@@ -96,11 +96,11 @@ class CacheSettingsTest {
     CacheSettings settings = settings();
 
     settings.ttlSeconds();
-    now.set(TimeUnit.SECONDS.toNanos(30));
+    time.setNanos(TimeUnit.SECONDS.toNanos(30));
     settings.ttlSeconds();
     verify(configService, times(1)).get("cache.ttl");
 
-    now.set(TimeUnit.SECONDS.toNanos(61));
+    time.setNanos(TimeUnit.SECONDS.toNanos(61));
     when(configService.get("cache.ttl")).thenReturn(Optional.of("0"));
     assertThat(settings.enabled()).isFalse();
     verify(configService, times(2)).get("cache.ttl");
@@ -113,7 +113,7 @@ class CacheSettingsTest {
     CacheSettings settings = settings();
 
     when(configService.get("cache.max-entries")).thenReturn(Optional.of("7"));
-    now.set(TimeUnit.HOURS.toNanos(1));
+    time.setNanos(TimeUnit.HOURS.toNanos(1));
 
     assertThat(settings.maxEntries()).isEqualTo(50);
   }

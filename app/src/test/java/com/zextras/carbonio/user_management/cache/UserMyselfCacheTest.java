@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.record.UserMyself;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -15,23 +16,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class UserMyselfCacheTest {
 
-  private AtomicLong currentTime;
+  private final FakeTime time = new FakeTime();
   private UserMyselfCache cache;
 
   @BeforeEach
   void setUp() {
-    currentTime = new AtomicLong(0);
     cache = cacheWith(900, 100_000);
   }
 
   private UserMyselfCache cacheWith(long ttlSeconds, long maxEntries) {
-    Ticker ticker = currentTime::get;
+    Ticker ticker = time.ticker();
     return new UserMyselfCache(
         TestCacheSettings.of(ttlSeconds, maxEntries, ticker),
         ticker,
@@ -74,10 +73,10 @@ class UserMyselfCacheTest {
     long twoDaysMs = TimeUnit.DAYS.toMillis(2);
     cache.put("token-abc", "user-1", sampleMyself(), twoDaysMs);
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(899));
+    time.setNanos(TimeUnit.SECONDS.toNanos(899));
     assertThat(cache.getByToken("token-abc")).isPresent();
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(901));
+    time.setNanos(TimeUnit.SECONDS.toNanos(901));
     assertThat(cache.getByToken("token-abc")).isEmpty();
   }
 
@@ -87,9 +86,9 @@ class UserMyselfCacheTest {
 
     configCache.put("token-abc", "user-1", sampleMyself(), TimeUnit.HOURS.toMillis(1));
 
-    currentTime.set(TimeUnit.MINUTES.toNanos(59));
+    time.setNanos(TimeUnit.MINUTES.toNanos(59));
     assertThat(configCache.getByToken("token-abc")).isPresent();
-    currentTime.set(TimeUnit.MINUTES.toNanos(61));
+    time.setNanos(TimeUnit.MINUTES.toNanos(61));
     assertThat(configCache.getByToken("token-abc")).isEmpty();
   }
 
@@ -140,7 +139,7 @@ class UserMyselfCacheTest {
 
     configCache.put("token-abc", "user-1", sampleMyself(), 30_000L);
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(6));
+    time.setNanos(TimeUnit.SECONDS.toNanos(6));
     assertThat(configCache.getByToken("token-abc")).isEmpty();
   }
 
@@ -151,7 +150,7 @@ class UserMyselfCacheTest {
 
     configCache.put("token-abc", "user-1", sampleMyself(), 5_000L);
 
-    currentTime.set(TimeUnit.SECONDS.toNanos(6));
+    time.setNanos(TimeUnit.SECONDS.toNanos(6));
     assertThat(configCache.getByToken("token-abc")).isEmpty();
   }
 
@@ -160,11 +159,11 @@ class UserMyselfCacheTest {
     cache.put("token-abc", "user-1", sampleMyself(), 500L);
 
     // 400ms -> still in cache
-    currentTime.set(TimeUnit.MILLISECONDS.toNanos(400));
+    time.setNanos(TimeUnit.MILLISECONDS.toNanos(400));
     assertThat(cache.getByToken("token-abc")).contains(sampleMyself());
 
     // 1s -> expired
-    currentTime.set(TimeUnit.MILLISECONDS.toNanos(1000));
+    time.setNanos(TimeUnit.MILLISECONDS.toNanos(1000));
     assertThat(cache.getByToken("token-abc")).isEmpty();
   }
 
@@ -204,7 +203,7 @@ class UserMyselfCacheTest {
   @Test
   void indexesSurviveAReputOfTheSameTokenAfterExpiry() {
     cache.put("token-A", "user-1", sampleMyself(), 500L);
-    currentTime.set(TimeUnit.MILLISECONDS.toNanos(1000));
+    time.setNanos(TimeUnit.MILLISECONDS.toNanos(1000));
     assertThat(cache.getByToken("token-A")).isEmpty();
 
     cache.put("token-A", "user-1", sampleMyself(), 30_000L);

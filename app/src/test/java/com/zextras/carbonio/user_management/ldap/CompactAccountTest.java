@@ -4,27 +4,26 @@
 
 package com.zextras.carbonio.user_management.ldap;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Attribute;
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.auth.AuthTokenVerifier;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class CompactAccountTest {
 
-  private static final String BASE = "dc=root";
   private static final String DOMAIN_ID = "d0000000-0000-0000-0000-000000000001";
   private static final String ALIAS_DOMAIN_ID = "d0000000-0000-0000-0000-000000000002";
   private static final String DEFAULT_COS_ID = "c0000000-0000-0000-0000-000000000000";
@@ -42,49 +41,33 @@ class CompactAccountTest {
   private static final List<String> ALL =
       List.of(FULL, BARE, GUEST, SERVER_LOCALE, ODD, TOKENS, NO_DOMAIN);
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension
+  final ZimbraLdap zimbra =
+      ZimbraLdap.standard(
+          "zimbraDefaultDomainName: example.com",
+          "zimbraLocale: it",
+          "zimbraPublicServiceHostname: global.example.com");
   private LdapDirectory ldap;
   private CachedDirectory cached;
   private AccountResolver resolver;
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraDefaultDomainName: example.com",
-        "zimbraLocale: it",
-        "zimbraPublicServiceHostname: global.example.com");
-    server.add(
-        "dn: cn=mbox1.example.com," + BASE,
-        "objectClass: zimbraServer",
-        "cn: mbox1.example.com",
-        "zimbraLocale: fr");
-    server.add(
-        "dn: zimbraDomainName=example.com," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: example.com",
-        "zimbraId: " + DOMAIN_ID,
+    zimbra.server("mbox1.example.com", "zimbraLocale: fr");
+    zimbra.domain(
+        "example.com",
+        DOMAIN_ID,
         "zimbraDomainDefaultCOSId: " + DOMAIN_COS_ID,
         "zimbraDomainDefaultExternalUserCOSId: " + EXTERNAL_COS_ID,
         "zimbraPublicServiceHostname: mail.example.com",
         "zimbraPublicServiceProtocol: https");
-    server.add(
-        "dn: zimbraDomainName=alias.example," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: alias.example",
-        "zimbraId: " + ALIAS_DOMAIN_ID,
+    zimbra.domain(
+        "alias.example",
+        ALIAS_DOMAIN_ID,
         "zimbraDomainType: alias",
         "zimbraDomainAliasTargetId: " + DOMAIN_ID);
-    cos("default", DEFAULT_COS_ID, "carbonioFeatureChatsEnabled: TRUE");
-    cos(
+    zimbra.cos("default", DEFAULT_COS_ID, "carbonioFeatureChatsEnabled: TRUE");
+    zimbra.cos(
         "domaincos",
         DOMAIN_COS_ID,
         "carbonioFeatureFilesEnabled: TRUE",
@@ -92,10 +75,10 @@ class CompactAccountTest {
         "carbonioFeatureMailsAppEnabled: FALSE",
         "carbonioWscMaxGroupMembers: 128",
         "zimbraPrefLocale: de");
-    cos("explicit", EXPLICIT_COS_ID, "carbonioFeatureFilesEnabled: FALSE");
-    cos("defaultExternal", EXTERNAL_COS_ID, "carbonioFeatureFilesEnabled: TRUE");
+    zimbra.cos("explicit", EXPLICIT_COS_ID, "carbonioFeatureFilesEnabled: FALSE");
+    zimbra.cos("defaultExternal", EXTERNAL_COS_ID, "carbonioFeatureFilesEnabled: TRUE");
 
-    account(
+    zimbra.account(
         "full",
         FULL,
         "zimbraMailDeliveryAddress: full@example.com",
@@ -119,18 +102,18 @@ class CompactAccountTest {
         "zimbraAuthTokens: 2147483646|1999999999999|26.3.0",
         "zimbraAuthTokens: 5|1999999999999|26.3.0",
         "zimbraAuthTokens: 3|1999999999999|26.3.0");
-    account("bare", BARE);
-    account(
+    zimbra.account("bare", BARE);
+    zimbra.account(
         "guest",
         GUEST,
         "zimbraMailDeliveryAddress: guest@example.com",
         "zimbraIsExternalVirtualAccount: true");
-    account(
+    zimbra.account(
         "serverlocale",
         SERVER_LOCALE,
         "zimbraMailDeliveryAddress: serverlocale@example.com",
         "zimbraMailHost: mbox1.example.com");
-    account(
+    zimbra.account(
         "odd",
         ODD,
         "zimbraMailDeliveryAddress: odd@example.com",
@@ -142,7 +125,7 @@ class CompactAccountTest {
         "CarbonioFeatureFilesEnabled: TRUE",
         "carbonioWscSomethingMultiValued: first",
         "carbonioWscSomethingMultiValued: second");
-    account(
+    zimbra.account(
         "tokens",
         TOKENS,
         "zimbraMailDeliveryAddress: tokens@example.com",
@@ -157,31 +140,12 @@ class CompactAccountTest {
         "zimbraAuthTokens: 4200",
         "zimbraAuthTokens: 4200|only-a-bar");
 
-    ldap = new LdapDirectory(server.getConnectionPool(2), BASE);
+    ldap = new LdapDirectory(zimbra.pool(2), BASE);
     Ticker ticker = Ticker.systemTicker();
     cached =
         new CachedDirectory(
             ldap, TestCacheSettings.of(900, ticker), ticker, LdapSettings.defaults());
     resolver = new AccountResolver(cached);
-  }
-
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
-  }
-
-  private void cos(String name, String id, String... attributes) throws Exception {
-    List<String> lines = new ArrayList<>(List.of("dn: cn=" + name + "," + BASE));
-    lines.addAll(List.of("objectClass: zimbraCOS", "cn: " + name, "zimbraId: " + id));
-    lines.addAll(List.of(attributes));
-    server.add(lines.toArray(String[]::new));
-  }
-
-  private void account(String uid, String id, String... attributes) throws Exception {
-    List<String> lines = new ArrayList<>(List.of("dn: uid=" + uid + "," + BASE));
-    lines.addAll(List.of("objectClass: zimbraAccount", "uid: " + uid, "zimbraId: " + id));
-    lines.addAll(List.of(attributes));
-    server.add(lines.toArray(String[]::new));
   }
 
   private Entry entry(String id) {
@@ -300,14 +264,14 @@ class CompactAccountTest {
 
   @Test
   void theReferencesSharedByManyUsersAreOneInstance() throws Exception {
-    account(
+    zimbra.account(
         "twin-one",
         "a0000000-0000-0000-0000-0000000000a1",
         "zimbraMailDeliveryAddress: twin-one@example.com",
         "zimbraMailHost: mbox1.example.com",
         "zimbraCOSId: " + EXPLICIT_COS_ID,
         "zimbraPrefLocale: en-us");
-    account(
+    zimbra.account(
         "twin-two",
         "a0000000-0000-0000-0000-0000000000a2",
         "zimbraMailDeliveryAddress: twin-two@example.com",

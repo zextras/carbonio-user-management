@@ -1,14 +1,16 @@
 package com.zextras.carbonio.user_management.ldap;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.FakeTime;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -17,67 +19,36 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class CachedDirectoryTest {
 
-  private static final String BASE = "dc=root";
   private static final String DOMAIN_ID = "d0000000-0000-0000-0000-000000000001";
   private static final String COS_ID = "c0000000-0000-0000-0000-000000000001";
   private static final long TTL_SECONDS = 900;
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension
+  final ZimbraLdap zimbra =
+      ZimbraLdap.standard("zimbraDefaultDomainName: example.com", "zimbraLocale: it");
   private CountingLdap counting;
-  private AtomicLong now;
+  private final FakeTime time = new FakeTime();
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraDefaultDomainName: example.com",
-        "zimbraLocale: it");
-    server.add(
-        "dn: cn=mbox1.example.com," + BASE,
-        "objectClass: zimbraServer",
-        "cn: mbox1.example.com",
-        "zimbraLocale: fr");
-    server.add(
-        "dn: zimbraDomainName=example.com," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: example.com",
-        "zimbraId: " + DOMAIN_ID);
-    server.add(
-        "dn: cn=default," + BASE,
-        "objectClass: zimbraCOS",
-        "cn: default",
-        "zimbraId: " + COS_ID,
-        "zimbraPrefLocale: de");
-    now = new AtomicLong(0);
-    counting = new CountingLdap(server.getConnectionPool(1));
-  }
-
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
+    zimbra.server("mbox1.example.com", "zimbraLocale: fr");
+    zimbra.domain("example.com", DOMAIN_ID);
+    zimbra.cos("default", COS_ID, "zimbraPrefLocale: de");
+    counting = zimbra.counting();
   }
 
   private CachedDirectory cache(long ttlSeconds, long maxEntries) {
     return new CachedDirectory(
         new LdapDirectory(counting.ldap(), BASE),
-        TestCacheSettings.of(ttlSeconds, maxEntries, now::get),
-        now::get,
+        TestCacheSettings.of(ttlSeconds, maxEntries, time.ticker()),
+        time.ticker(),
         LdapSettings.defaults());
   }
 
@@ -163,11 +134,11 @@ class CachedDirectoryTest {
   void reloadConfigBypassesAndReplacesTheCachedEntry() throws Exception {
     CachedDirectory directory = cache(TTL_SECONDS, 100);
     assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
-    server.modify(
+    zimbra.modify(
         "cn=config,cn=zimbra", new Modification(ModificationType.REPLACE, "zimbraLocale", "es"));
 
     assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("it");
-    now.addAndGet(1);
+    time.advanceNanos(1);
     assertThat(directory.reloadConfig(directory.now()).getAttributeValue("zimbraLocale"))
         .isEqualTo("es");
     assertThat(directory.config().getAttributeValue("zimbraLocale")).isEqualTo("es");
@@ -180,11 +151,11 @@ class CachedDirectoryTest {
     CachedDirectory directory = cache(TTL_SECONDS, 100);
     directory.serverByName("mbox1.example.com");
 
-    now.set(TimeUnit.SECONDS.toNanos(TTL_SECONDS - 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS - 1));
     directory.serverByName("mbox1.example.com");
     assertThat(counting.reads()).hasSize(1);
 
-    now.set(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
     directory.serverByName("mbox1.example.com");
     assertThat(counting.reads()).hasSize(2);
   }
@@ -205,7 +176,7 @@ class CachedDirectoryTest {
     directory.serverByName("mbox1.example.com");
     directory.config();
     directory.config();
-    now.addAndGet(1);
+    time.advanceNanos(1);
     directory.reloadConfig(directory.now());
     directory.config();
 
@@ -251,7 +222,7 @@ class CachedDirectoryTest {
 
   @Test
   void aLocalPartWithoutAnyDefaultDomainIsAnIllegalArgument() throws Exception {
-    server.modify(
+    zimbra.modify(
         "cn=config,cn=zimbra",
         new Modification(ModificationType.DELETE, "zimbraDefaultDomainName"));
     CachedDirectory directory = cache(TTL_SECONDS, 100);
@@ -288,7 +259,10 @@ class CachedDirectoryTest {
 
   private CachedDirectory cacheOver(LdapDirectory ldap) {
     return new CachedDirectory(
-        ldap, TestCacheSettings.of(TTL_SECONDS, 100, now::get), now::get, LdapSettings.defaults());
+        ldap,
+        TestCacheSettings.of(TTL_SECONDS, 100, time.ticker()),
+        time.ticker(),
+        LdapSettings.defaults());
   }
 
   private static void awaitQuietly(CountDownLatch latch) throws InterruptedException {
@@ -301,8 +275,8 @@ class CachedDirectoryTest {
     CachedDirectory directory =
         new CachedDirectory(
             slow,
-            TestCacheSettings.of(TTL_SECONDS, 100, now::get),
-            now::get,
+            TestCacheSettings.of(TTL_SECONDS, 100, time.ticker()),
+            time.ticker(),
             new LdapSettings(5, 100, 3_000, 100));
     slow.release = new CountDownLatch(1);
     ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -331,7 +305,7 @@ class CachedDirectoryTest {
     directory.config();
     slow.reads.set(0);
     slow.release = new CountDownLatch(1);
-    now.addAndGet(1);
+    time.advanceNanos(1);
     long arrival = directory.now();
 
     ExecutorService executor = Executors.newFixedThreadPool(20);
@@ -357,7 +331,7 @@ class CachedDirectoryTest {
     SlowConfig slow = new SlowConfig();
     CachedDirectory directory = cacheOver(slow);
     long arrival = directory.now();
-    now.addAndGet(5);
+    time.advanceNanos(5);
     directory.reloadConfig(directory.now());
     slow.reads.set(0);
 
@@ -378,7 +352,7 @@ class CachedDirectoryTest {
       while (slow.reads.get() < 1) {
         Thread.sleep(5);
       }
-      now.addAndGet(5);
+      time.advanceNanos(5);
       long laterArrival = directory.now();
       Future<Entry> second = executor.submit(() -> directory.reloadConfig(laterArrival));
       Thread.sleep(300);
@@ -400,7 +374,7 @@ class CachedDirectoryTest {
     SlowConfig slow = new SlowConfig();
     CachedDirectory directory = cacheOver(slow);
     directory.config();
-    now.set(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
+    time.setNanos(TimeUnit.SECONDS.toNanos(TTL_SECONDS + 1));
     slow.reads.set(0);
     slow.release = new CountDownLatch(1);
     CountDownLatch started = new CountDownLatch(10);
@@ -496,7 +470,7 @@ class CachedDirectoryTest {
 
   @Test
   void aFailedConfigReadWithTheServerDownFailsEveryCallAndNothingIsCached() {
-    server.shutDown(true);
+    zimbra.server().shutDown(true);
     CachedDirectory directory = cacheOver(new LdapDirectory(counting.ldap(), BASE));
 
     assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);

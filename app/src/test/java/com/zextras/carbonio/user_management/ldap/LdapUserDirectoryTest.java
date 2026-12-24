@@ -1,10 +1,9 @@
 package com.zextras.carbonio.user_management.ldap;
 
+import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.unboundid.ldap.listener.InMemoryDirectoryServer;
-import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.Attribute;
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Modification;
@@ -14,18 +13,19 @@ import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
+import com.zextras.carbonio.user_management.testsupport.CountingLdap;
+import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 class LdapUserDirectoryTest {
 
-  private static final String BASE = "dc=root";
   private static final String DOMAIN_ID = "d0000000-0000-0000-0000-000000000001";
   private static final String ALIAS_DOMAIN_ID = "d0000000-0000-0000-0000-000000000002";
   private static final String DEFAULT_COS_ID = "c0000000-0000-0000-0000-000000000000";
@@ -40,47 +40,31 @@ class LdapUserDirectoryTest {
   private static final String ODD_ID = "a0000000-0000-0000-0000-000000000006";
   private static final String NO_DOMAIN_ID = "a0000000-0000-0000-0000-000000000007";
 
-  private InMemoryDirectoryServer server;
+  @RegisterExtension
+  final ZimbraLdap zimbra =
+      ZimbraLdap.standard(
+          "zimbraDefaultDomainName: example.com",
+          "zimbraLocale: it",
+          "zimbraSSLPrivateKey: not-for-user-management");
   private LdapUserDirectory directory;
 
   @BeforeEach
   void setUp() throws Exception {
-    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE, "cn=zimbra");
-    config.setSchema(null);
-    server = new InMemoryDirectoryServer(config);
-    server.startListening();
-    server.add("dn: " + BASE, "objectClass: domain", "dc: root");
-    server.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
-    server.add(
-        "dn: cn=config,cn=zimbra",
-        "objectClass: zimbraGlobalConfig",
-        "cn: config",
-        "zimbraDefaultDomainName: example.com",
-        "zimbraLocale: it",
-        "zimbraSSLPrivateKey: not-for-user-management");
-    server.add(
-        "dn: cn=mbox1.example.com," + BASE,
-        "objectClass: zimbraServer",
-        "cn: mbox1.example.com",
-        "zimbraLocale: fr");
-    server.add(
-        "dn: zimbraDomainName=example.com," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: example.com",
-        "zimbraId: " + DOMAIN_ID,
+    zimbra.server("mbox1.example.com", "zimbraLocale: fr");
+    zimbra.domain(
+        "example.com",
+        DOMAIN_ID,
         "zimbraDomainDefaultCOSId: " + DOMAIN_COS_ID,
         "zimbraDomainDefaultExternalUserCOSId: " + EXTERNAL_COS_ID,
         "zimbraPublicServiceHostname: mail.example.com",
         "zimbraPublicServiceProtocol: https");
-    server.add(
-        "dn: zimbraDomainName=alias.example," + BASE,
-        "objectClass: zimbraDomain",
-        "zimbraDomainName: alias.example",
-        "zimbraId: " + ALIAS_DOMAIN_ID,
+    zimbra.domain(
+        "alias.example",
+        ALIAS_DOMAIN_ID,
         "zimbraDomainType: alias",
         "zimbraDomainAliasTargetId: " + DOMAIN_ID);
-    cos("default", DEFAULT_COS_ID, "carbonioFeatureChatsEnabled: TRUE");
-    cos(
+    zimbra.cos("default", DEFAULT_COS_ID, "carbonioFeatureChatsEnabled: TRUE");
+    zimbra.cos(
         "domaincos",
         DOMAIN_COS_ID,
         "carbonioFeatureFilesEnabled: TRUE",
@@ -88,13 +72,11 @@ class LdapUserDirectoryTest {
         "carbonioFeatureMailsAppEnabled: FALSE",
         "carbonioWscMaxGroupMembers: 128",
         "zimbraPrefLocale: de");
-    cos("explicit", EXPLICIT_COS_ID, "carbonioFeatureFilesEnabled: FALSE");
-    cos("defaultExternal", EXTERNAL_COS_ID, "carbonioFeatureFilesEnabled: TRUE");
-    server.add(
-        "dn: uid=user," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: user",
-        "zimbraId: " + USER_ID,
+    zimbra.cos("explicit", EXPLICIT_COS_ID, "carbonioFeatureFilesEnabled: FALSE");
+    zimbra.cos("defaultExternal", EXTERNAL_COS_ID, "carbonioFeatureFilesEnabled: TRUE");
+    zimbra.account(
+        "user",
+        USER_ID,
         "zimbraMailDeliveryAddress: user@example.com",
         "zimbraMailAlias: alias@example.com",
         "zimbraOldMailAddress: old@example.com",
@@ -106,34 +88,22 @@ class LdapUserDirectoryTest {
         "zimbraIsAdminAccount: TRUE",
         "userPassword: not-for-user-management",
         "zimbraAuthTokens: 1234|1999999999999|26.3.0");
-    server.add(
-        "dn: uid=explicit," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: explicit",
-        "zimbraId: " + EXPLICIT_COS_USER_ID,
+    zimbra.account(
+        "explicit",
+        EXPLICIT_COS_USER_ID,
         "zimbraMailDeliveryAddress: explicit@example.com",
         "zimbraCOSId: " + EXPLICIT_COS_ID,
         "zimbraPrefLocale: en-us");
-    server.add(
-        "dn: uid=guest," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: guest",
-        "zimbraId: " + GUEST_ID,
+    zimbra.account(
+        "guest",
+        GUEST_ID,
         "zimbraMailDeliveryAddress: guest@example.com",
         "zimbraIsExternalVirtualAccount: TRUE");
-    server.add(
-        "dn: uid=second," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: second",
-        "zimbraId: " + SECOND_USER_ID,
-        "zimbraMailDeliveryAddress: second@example.com");
-    server.add(
-        "dn: uid=bare," + BASE, "objectClass: zimbraAccount", "uid: bare", "zimbraId: " + BARE_ID);
-    server.add(
-        "dn: uid=odd," + BASE,
-        "objectClass: zimbraAccount",
-        "uid: odd",
-        "zimbraId: " + ODD_ID,
+    zimbra.account("second", SECOND_USER_ID, "zimbraMailDeliveryAddress: second@example.com");
+    zimbra.account("bare", BARE_ID);
+    zimbra.account(
+        "odd",
+        ODD_ID,
         "zimbraMailDeliveryAddress: odd@example.com",
         "zimbraAccountStatus: not-a-status",
         "zimbraCOSId: " + EXPLICIT_COS_ID,
@@ -142,7 +112,7 @@ class LdapUserDirectoryTest {
         "carbonioWscMaxGroupMembers: 10",
         "carbonioWscMaxGroupMembers: 20");
 
-    directory = directoryOver(new LdapDirectory(server.getConnectionPool(2), BASE));
+    directory = directoryOver(new LdapDirectory(zimbra.pool(2), BASE));
   }
 
   private static CachedDirectory cachedOver(LdapDirectory ldap) {
@@ -166,11 +136,6 @@ class LdapUserDirectoryTest {
 
   private Optional<UserInfo> byEmail(String email) {
     return directory.byEmail(directory.normalizeEmail(email)).map(UserEntry::info);
-  }
-
-  @AfterEach
-  void tearDown() {
-    server.shutDown(true);
   }
 
   @Nested
@@ -206,7 +171,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void danglingExplicitCosIsReportedAsIs() throws Exception {
-      server.modify(
+      zimbra.modify(
           "uid=explicit," + BASE,
           new Modification(ModificationType.REPLACE, "zimbraCOSId", "missing-cos"));
 
@@ -215,7 +180,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void fallsBackToTheDefaultCosWhenTheDomainHasNone() throws Exception {
-      server.modify(
+      zimbra.modify(
           "zimbraDomainName=example.com," + BASE,
           new Modification(ModificationType.DELETE, "zimbraDomainDefaultCOSId"));
 
@@ -232,7 +197,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void domainNameIsUsedWithoutAPublicHostname() throws Exception {
-      server.modify(
+      zimbra.modify(
           "zimbraDomainName=example.com," + BASE,
           new Modification(ModificationType.DELETE, "zimbraPublicServiceHostname"));
 
@@ -241,10 +206,10 @@ class LdapUserDirectoryTest {
 
     @Test
     void publicHostnameFallsBackToTheGlobalConfig() throws Exception {
-      server.modify(
+      zimbra.modify(
           "zimbraDomainName=example.com," + BASE,
           new Modification(ModificationType.DELETE, "zimbraPublicServiceHostname"));
-      server.modify(
+      zimbra.modify(
           "cn=config,cn=zimbra",
           new Modification(
               ModificationType.ADD, "zimbraPublicServiceHostname", "global.example.com"));
@@ -305,7 +270,7 @@ class LdapUserDirectoryTest {
 
     @BeforeEach
     void countReads() throws Exception {
-      counting = new CountingLdap(server.getConnectionPool(1));
+      counting = zimbra.counting();
     }
 
     private List<String> reads() {
@@ -338,7 +303,7 @@ class LdapUserDirectoryTest {
     @Test
     void accountsAreReadWithOneProjectionHoldingOnlyTheAttributesUserManagementUses()
         throws Exception {
-      LdapDirectory ldap = new LdapDirectory(server.getConnectionPool(1), BASE);
+      LdapDirectory ldap = new LdapDirectory(zimbra.pool(1), BASE);
 
       Entry account = ldap.accountById(USER_ID).orElseThrow();
 
@@ -363,7 +328,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void theGlobalConfigIsReadWithOnlyTheAttributesUserManagementUses() throws Exception {
-      Entry config = new LdapDirectory(server.getConnectionPool(1), BASE).config();
+      Entry config = new LdapDirectory(zimbra.pool(1), BASE).config();
 
       assertThat(config.hasAttribute("zimbraLocale")).isTrue();
       assertThat(config.hasAttribute("zimbraSSLPrivateKey")).isFalse();
@@ -382,7 +347,7 @@ class LdapUserDirectoryTest {
     }
 
     private LdapDirectory ldap() throws Exception {
-      return new LdapDirectory(server.getConnectionPool(1), BASE);
+      return new LdapDirectory(zimbra.pool(1), BASE);
     }
 
     @Test
@@ -423,7 +388,7 @@ class LdapUserDirectoryTest {
       assertThat(myself(EXPLICIT_COS_USER_ID).locale()).isEqualTo("en_US");
       assertThat(myself(GUEST_ID).locale()).isEqualTo("it");
 
-      server.modify(
+      zimbra.modify(
           "cn=domaincos," + BASE, new Modification(ModificationType.DELETE, "zimbraPrefLocale"));
       assertThat(myself(USER_ID).locale()).isEqualTo("fr");
     }
@@ -433,18 +398,18 @@ class LdapUserDirectoryTest {
   class UnusualAccounts {
 
     private UserInfo info(Entry entry) throws Exception {
-      CachedDirectory cached = cachedOver(new LdapDirectory(server.getConnectionPool(1), BASE));
+      CachedDirectory cached = cachedOver(new LdapDirectory(zimbra.pool(1), BASE));
       return UserMapper.toUserInfo(new AccountResolver(cached).resolve(CompactAccount.from(entry)));
     }
 
     private UserMyself myself(Entry entry) throws Exception {
-      CachedDirectory cached = cachedOver(new LdapDirectory(server.getConnectionPool(1), BASE));
+      CachedDirectory cached = cachedOver(new LdapDirectory(zimbra.pool(1), BASE));
       return UserMapper.toUserMyself(
           new AccountResolver(cached).resolve(CompactAccount.from(entry)), cached::serverByName);
     }
 
     private Entry stored(String id) throws Exception {
-      return new LdapDirectory(server.getConnectionPool(1), BASE).accountById(id).orElseThrow();
+      return new LdapDirectory(zimbra.pool(1), BASE).accountById(id).orElseThrow();
     }
 
     @Test
@@ -501,13 +466,4 @@ class LdapUserDirectoryTest {
     }
   }
 
-  private void cos(String name, String id, String... attributes) throws Exception {
-    String[] lines = new String[4 + attributes.length];
-    lines[0] = "dn: cn=" + name + "," + BASE;
-    lines[1] = "objectClass: zimbraCOS";
-    lines[2] = "cn: " + name;
-    lines[3] = "zimbraId: " + id;
-    System.arraycopy(attributes, 0, lines, 4, attributes.length);
-    server.add(lines);
-  }
 }
