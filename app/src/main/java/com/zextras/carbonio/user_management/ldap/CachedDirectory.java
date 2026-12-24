@@ -6,6 +6,7 @@ import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAt
 import com.zextras.carbonio.user_management.cache.AddressIndexedCache;
 import com.zextras.carbonio.user_management.cache.CacheSettings;
 import com.zextras.carbonio.user_management.cache.TtlCache;
+import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.ArrayList;
@@ -16,13 +17,21 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @ApplicationScoped
 public class CachedDirectory {
 
   private static final String CONFIG_KEY = LdapDirectory.CONFIG_DN;
+  private static final long CONFIG_REFRESH_COOLDOWN_NANOS = TimeUnit.SECONDS.toNanos(10);
+  private static final Logger logger = LoggerFactory.getLogger(CachedDirectory.class);
 
   private final LdapDirectory directory;
   private final TtlCache<String, Optional<Entry>> cosesById;
@@ -36,6 +45,11 @@ public class CachedDirectory {
   private final Ticker ticker;
   private final long waitBudgetMillis;
   private final Object configLock = new Object();
+  private final ExecutorService configRefresher = Executors.newVirtualThreadPerTaskExecutor();
+  private final AtomicBoolean configRefreshing = new AtomicBoolean();
+  private final AtomicBoolean configRefreshFailing = new AtomicBoolean();
+  private volatile boolean configRefreshCooling;
+  private volatile long configRefreshNotBefore;
   private ConfigRead configInFlight;
   private Entry configLoaded;
   private long configLoadedStartedAt = Long.MIN_VALUE;
@@ -91,6 +105,50 @@ public class CachedDirectory {
     synchronized (configLock) {
       return configLoaded != null && configLoaded != entry;
     }
+  }
+
+  public void refreshConfigInBackground() {
+    if (config.getIfPresent(CONFIG_KEY) != null) {
+      return;
+    }
+    long now = ticker.read();
+    if (configRefreshCooling && now - configRefreshNotBefore < 0) {
+      return;
+    }
+    if (!configRefreshing.compareAndSet(false, true)) {
+      return;
+    }
+    try {
+      configRefresher.execute(() -> refreshConfig(now));
+    } catch (RejectedExecutionException e) {
+      configRefreshing.set(false);
+    }
+  }
+
+  private void refreshConfig(long arrival) {
+    try {
+      readConfig(arrival, true);
+      configRefreshCooling = false;
+      configRefreshFailing.set(false);
+    } catch (RuntimeException e) {
+      configRefreshNotBefore = ticker.read() + CONFIG_REFRESH_COOLDOWN_NANOS;
+      configRefreshCooling = true;
+      if (!configRefreshFailing.getAndSet(true)) {
+        logger.warn(
+            "Background reload of the global config failed ({}); cached results keep using the"
+                + " last known config and the reload is retried every 10 s while it fails",
+            e.getMessage());
+      } else {
+        logger.debug("Background reload of the global config failed again", e);
+      }
+    } finally {
+      configRefreshing.set(false);
+    }
+  }
+
+  @PreDestroy
+  void shutdown() {
+    configRefresher.shutdownNow();
   }
 
   public Optional<Entry> cachedConfig() {

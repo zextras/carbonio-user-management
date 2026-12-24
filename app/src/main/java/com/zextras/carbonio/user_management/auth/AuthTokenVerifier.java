@@ -44,6 +44,7 @@ public class AuthTokenVerifier implements TokenRevocation {
 
   @Override
   public boolean isRevoked(String encoded, boolean calendarResource) {
+    cachedDirectory.refreshConfigInBackground();
     if (!registry.revalidatesCachedResults()) {
       return false;
     }
