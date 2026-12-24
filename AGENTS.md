@@ -66,7 +66,7 @@ mvn -pl app quarkus:dev
 - Records for immutable value types (`UserInfo`, `UserMyself`)
 - Conventional commits (`feat:`, `fix:`, `chore:`)
 - Unit tests: plain JUnit5 + Mockito (no CDI container)
-- Integration tests: `@QuarkusIntegrationTest` + `MailboxStackTestResource` (Testcontainers); mailbox runs only to issue tokens and provision LDAP
+- Integration tests: `@QuarkusIntegrationTest` + `MailboxStackTestResource` (Testcontainers); mailbox runs only to issue tokens and provision LDAP. Five methods in two classes (`RestIT` in LDAP mode, `MailboxRedisRestIT` in Redis mode): the full round trip only; everything else is a unit test, each case at the lowest layer that owns it
 
 ## Things to Know
 - Test and coverage standard (Surefire/Failsafe, JaCoCo, Sonar paths) comes from `carbonio-quarkus-extensions-parent`; do not add skip flags, `<argLine>` or JaCoCo executions. Extra JVM flags for tests and for the app started by `@QuarkusIntegrationTest` go in the `testJvmArgs` property of the root pom
@@ -75,5 +75,5 @@ mvn -pl app quarkus:dev
 - Cache removal listeners run on the calling thread and keep an index entry when the cache already holds a newer value for that key (re-put after expiry); `UserInfoCache.getByEmail` also checks that the cached value holds the address; the address index lowercases every key and the lookup is made after `UserDirectory.normalizeEmail` (default domain, IDN, lowercase)
 - `UserMapper` keys features and capabilities with the catalog's `String` instances (`SETTING_ATTRIBUTES`) so cached /myself entries share them
 - `UserMyselfCache` enforces one-token-per-user via a reverse index
-- Integration tests need a real Carbonio mailbox stack (Docker images from internal registry); `RedisRestIT` and `LdapBackendRestIT` set `zimbraEphemeralBackendURL` on the shared LDAP before the app starts (`EphemeralBackendTestResource`, applied to those classes only) because the config is cached for `cache.ttl`
+- Integration tests need a real Carbonio mailbox stack (Docker images from internal registry); `MailboxRedisRestIT` sets `zimbraEphemeralBackendURL` on the shared LDAP to the Redis of the mailbox stack before the app starts (`EphemeralBackendTestResource.MailboxRedis`, applied to that class only) because the config is cached for `cache.ttl`
 - `carbonio-quarkus-extensions-bootstrap` is declared explicitly in `app/pom.xml` because removing `carbonio-quarkus-extensions-rate-limit` (which used to pull it in transitively) would otherwise lose `ConfigKey`/`ApplicationConfigService` from compile scope

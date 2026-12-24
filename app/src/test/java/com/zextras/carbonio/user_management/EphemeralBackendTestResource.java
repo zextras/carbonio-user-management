@@ -4,7 +4,6 @@
 
 package com.zextras.carbonio.user_management;
 
-import com.zextras.carbonio.user_management.testsupport.RedisTestServer;
 import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import java.util.Map;
 
@@ -23,20 +22,6 @@ public abstract class EphemeralBackendTestResource implements QuarkusTestResourc
   @Override
   public void stop() {
     MailboxStackTestResource.setGlobalConfig("zimbraEphemeralBackendURL", null);
-  }
-
-  public static class Redis extends EphemeralBackendTestResource {
-    @Override
-    String url() {
-      return RedisTestServer.url();
-    }
-  }
-
-  public static class LdapDefault extends EphemeralBackendTestResource {
-    @Override
-    String url() {
-      return "ldap://default";
-    }
   }
 
   public static class MailboxRedis extends EphemeralBackendTestResource {
