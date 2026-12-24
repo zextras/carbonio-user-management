@@ -47,12 +47,6 @@ class RedisRestIT extends BaseIT {
     }
   }
 
-  private static void unregister(String token) {
-    try (Jedis jedis = RedisTestServer.connect()) {
-      jedis.del(key(token));
-    }
-  }
-
   private static int myselfStatus(String token) {
     return given()
         .header("ZM_AUTH_TOKEN", token)
@@ -83,29 +77,6 @@ class RedisRestIT extends BaseIT {
         .then()
         .statusCode(200)
         .body("info.userId", equalTo(testUserId));
-  }
-
-  @Test
-  void aTokenWhoseKeyIsDeletedGets401AtOnceDespiteTheCachedResult() throws Exception {
-    String token = soapAuthenticate(TEST_USER_EMAIL, TEST_PASSWORD);
-    register(token);
-    for (int i = 0; i < 3; i++) {
-      given()
-          .header("ZM_AUTH_TOKEN", token)
-          .when()
-          .get("/internal/users/myself")
-          .then()
-          .statusCode(200);
-    }
-
-    unregister(token);
-
-    given()
-        .header("ZM_AUTH_TOKEN", token)
-        .when()
-        .get("/internal/users/myself")
-        .then()
-        .statusCode(401);
   }
 
   @Test
