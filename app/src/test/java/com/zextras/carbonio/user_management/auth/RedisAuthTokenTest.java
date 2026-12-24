@@ -191,7 +191,7 @@ class RedisAuthTokenTest {
   @Test
   void ldapModeNeverRevalidatesACachedResultAndNeverTouchesRedis() throws Exception {
     backend("ldap://default");
-    assertThat(verifier.isRevoked(token(LDAP_ONLY_TOKEN_ID))).isFalse();
+    assertThat(verifier.isRevoked(token(LDAP_ONLY_TOKEN_ID), false)).isFalse();
     assertThat(registry.revalidatesCachedResults()).isFalse();
     assertThat(pools).isEmpty();
   }
@@ -241,7 +241,7 @@ class RedisAuthTokenTest {
     backend("redis://127.0.0.1:" + RedisTestServer.closedPort());
 
     assertThat(verifier.verify(token("1", "external"))).isPresent();
-    assertThat(verifier.isRevoked(token("1", "external"))).isFalse();
+    assertThat(verifier.isRevoked(token("1", "external"), false)).isFalse();
     assertThat(pools).allSatisfy(pool -> assertThat(pool.borrows).hasValue(0));
   }
 
@@ -251,7 +251,7 @@ class RedisAuthTokenTest {
 
     assertThatThrownBy(() -> verifier.verify(token(REDIS_ONLY_TOKEN_ID)))
         .isInstanceOf(TokenStoreUnavailableException.class);
-    assertThatThrownBy(() -> verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID)))
+    assertThatThrownBy(() -> verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false))
         .isInstanceOf(TokenStoreUnavailableException.class);
   }
 
@@ -277,15 +277,30 @@ class RedisAuthTokenTest {
     assertThat(registry.revalidatesCachedResults()).isTrue();
     register(REDIS_ONLY_TOKEN_ID);
 
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID))).isFalse();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isFalse();
 
     unregister(REDIS_ONLY_TOKEN_ID);
 
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID))).isTrue();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isTrue();
   }
 
   @Test
-  void aCachedResultCheckNeverReadsTheDirectoryWhenTheConfigEntryExpired() throws Exception {
+  void aCachedResultCheckNeverReadsTheDirectoryWhenTheConfigAndTheAccountExpired()
+      throws Exception {
+    backend(redisUrl());
+    register(REDIS_ONLY_TOKEN_ID);
+    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
+    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
+    counting.reset();
+    masterCounting.reset();
+
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isFalse();
+    assertThat(counting.reads()).isEmpty();
+    assertThat(masterCounting.reads()).isEmpty();
+  }
+
+  @Test
+  void aCachedResultCheckNeverReadsTheDirectoryWhenOnlyTheConfigExpired() throws Exception {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
@@ -295,7 +310,7 @@ class RedisAuthTokenTest {
     counting.reset();
     masterCounting.reset();
 
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID))).isFalse();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isFalse();
     assertThat(counting.reads()).isEmpty();
     assertThat(masterCounting.reads()).isEmpty();
   }
@@ -313,7 +328,7 @@ class RedisAuthTokenTest {
             .isInstanceOf(TokenStoreUnavailableException.class)
             .hasMessageContaining("zimbraEphemeralBackendURL")
             .hasMessageContaining("memcached://cache:11211");
-        assertThatThrownBy(() -> verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID)))
+        assertThatThrownBy(() -> verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false))
             .isInstanceOf(TokenStoreUnavailableException.class);
       }
 
@@ -434,7 +449,7 @@ class RedisAuthTokenTest {
                 int done = 0;
                 while (running.get()) {
                   assertThat(verifier.verify(token)).isPresent();
-                  assertThat(verifier.isRevoked(token)).isFalse();
+                  assertThat(verifier.isRevoked(token, false)).isFalse();
                   done++;
                 }
                 return done;
@@ -475,11 +490,14 @@ class RedisAuthTokenTest {
     setKey("ACCOUNT|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
 
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), true)).isTrue();
 
+    unregister(REDIS_ONLY_TOKEN_ID);
     setKey("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
 
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID))).isFalse();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), true)).isFalse();
+    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isTrue();
   }
 
   @Test

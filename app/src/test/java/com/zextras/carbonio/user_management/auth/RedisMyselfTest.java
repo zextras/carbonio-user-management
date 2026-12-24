@@ -259,6 +259,33 @@ class RedisMyselfTest {
     assertThat(service.getUserMyself(token)).isPresent();
   }
 
+  @Test
+  void aCalendarResourceIsRevalidatedUnderItsOwnPrefixWithoutAnyLdapRead() throws Exception {
+    useRedis(RedisTestServer.url());
+    server.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.ADD, "objectClass", "zimbraCalendarResource"));
+    try (Jedis jedis = RedisTestServer.connect()) {
+      jedis.psetex("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|12345", 600_000, "v");
+    }
+    String token = token();
+    assertThat(service.getUserMyself(token)).isPresent();
+    assertThat(myselfCache.isCalendarResource(token)).isTrue();
+    server.delete("uid=user," + BASE);
+    cachedDirectory.reloadSessionAccount(ACCOUNT_ID);
+    counting.reset();
+
+    assertThat(service.getUserMyself(token)).isPresent();
+    assertThat(service.getUserMyself(token)).isPresent();
+    assertThat(counting.reads()).isEmpty();
+
+    try (Jedis jedis = RedisTestServer.connect()) {
+      jedis.del("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|12345");
+    }
+
+    assertThat(service.getUserMyself(token)).isEmpty();
+  }
+
   private String token() {
     return token("12345");
   }

@@ -7,7 +7,7 @@ package com.zextras.carbonio.user_management.service;
 @FunctionalInterface
 public interface TokenRevocation {
 
-  TokenRevocation NEVER = token -> false;
+  TokenRevocation NEVER = (token, calendarResource) -> false;
 
-  boolean isRevoked(String token);
+  boolean isRevoked(String token, boolean calendarResource);
 }

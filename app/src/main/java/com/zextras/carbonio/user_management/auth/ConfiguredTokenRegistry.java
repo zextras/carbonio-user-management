@@ -12,7 +12,6 @@ import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.auth.RedisTokenRegistry.RetiredException;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
-import com.zextras.carbonio.user_management.ldap.CompactAccount;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -64,8 +63,8 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
   }
 
   @Override
-  public boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
-    return run(this::lastKnown, registry -> registry.isRegistered(account, token));
+  public boolean isRegistered(boolean calendarResource, AuthTokenClaims token) {
+    return run(this::lastKnown, registry -> registry.isRegistered(calendarResource, token));
   }
 
   EphemeralBackend start(Entry config) {
@@ -205,7 +204,7 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
     }
 
     @Override
-    public boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
+    public boolean isRegistered(boolean calendarResource, AuthTokenClaims token) {
       throw unavailable();
     }
 

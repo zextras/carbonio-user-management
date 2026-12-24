@@ -67,7 +67,8 @@ public class LdapUserDirectory implements UserDirectory {
               return new AuthenticatedUser(
                   UserMapper.toUserMyself(resolved, cached::serverByName),
                   verified.expiresAt() - clock.millis(),
-                  toEntry(resolved, verified.account()));
+                  toEntry(resolved, verified.account()),
+                  verified.account().account().calendarResource());
             });
   }
 

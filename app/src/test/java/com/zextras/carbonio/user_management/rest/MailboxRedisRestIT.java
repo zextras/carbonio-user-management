@@ -66,18 +66,20 @@ class MailboxRedisRestIT extends BaseIT {
   void aCalendarResourceTokenWrittenByTheMailboxIsAcceptedAndRefusedAfterTheLogout()
       throws Exception {
     MailboxStackTestResource.mailboxExec(
-        "zmprov ccr "
+        "out=$(zmprov ccr "
             + RESOURCE_EMAIL
-            + " test-password zimbraCalResType Location displayName Room1 2>&1 | grep -v"
-            + " 'already exists' || true");
+            + " test-password zimbraCalResType Location displayName Room1 2>&1) || echo \"$out\" |"
+            + " grep -q 'already exists'");
     String resourceId =
         MailboxStackTestResource.mailboxExec(
                 "zmprov ga " + RESOURCE_EMAIL + " zimbraId | grep zimbraId: | awk '{print $2}'")
             .trim();
+    assertThat(resourceId).isNotEmpty();
     String token = soapAuthenticate(RESOURCE_EMAIL, "test-password");
 
     assertThat(keys("CALRESOURCE", resourceId)).isNotEmpty();
     assertThat(keys("ACCOUNT", resourceId)).isEmpty();
+    assertThat(myself(token)).isEqualTo(200);
     assertThat(myself(token)).isEqualTo(200);
 
     soapLogout(token);

@@ -6,7 +6,6 @@ package com.zextras.carbonio.user_management.auth;
 
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
-import com.zextras.carbonio.user_management.ldap.CompactAccount;
 import java.util.Optional;
 
 public interface TokenRegistry {
@@ -17,7 +16,7 @@ public interface TokenRegistry {
     return false;
   }
 
-  default boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
+  default boolean isRegistered(boolean calendarResource, AuthTokenClaims token) {
     return true;
   }
 }

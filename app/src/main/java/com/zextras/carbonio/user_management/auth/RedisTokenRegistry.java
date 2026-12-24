@@ -10,7 +10,6 @@ import static com.zextras.carbonio.user_management.UserManagementServiceConfig.R
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
-import com.zextras.carbonio.user_management.ldap.CompactAccount;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.Optional;
@@ -92,7 +91,7 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   @Override
   public Optional<SessionAccount> authorize(
       Entry config, SessionAccount account, AuthTokenClaims token) {
-    if (isRegistered(account.account(), token)) {
+    if (isRegistered(account.account().calendarResource(), token)) {
       return Optional.of(account);
     }
     logger.debug("Auth token not registered in Redis for account {}", token.accountId());
@@ -105,13 +104,13 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   }
 
   @Override
-  public boolean isRegistered(CompactAccount account, AuthTokenClaims token) {
+  public boolean isRegistered(boolean calendarResource, AuthTokenClaims token) {
     if (!acquire()) {
       throw new RetiredException();
     }
     try {
       boolean registered =
-          exists(key(account.calendarResource(), token.accountId(), token.tokenId()));
+          exists(key(calendarResource, token.accountId(), token.tokenId()));
       recovered();
       return registered;
     } finally {

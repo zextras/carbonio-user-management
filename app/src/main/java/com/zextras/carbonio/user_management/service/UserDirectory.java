@@ -20,5 +20,10 @@ public interface UserDirectory {
 
   record UserEntry(UserInfo info, List<String> aliases, Duration cacheTtl) {}
 
-  record AuthenticatedUser(UserMyself myself, long sessionLifetimeMs, UserEntry userEntry) {}
+  record AuthenticatedUser(
+      UserMyself myself, long sessionLifetimeMs, UserEntry userEntry, boolean calendarResource) {
+    public AuthenticatedUser(UserMyself myself, long sessionLifetimeMs, UserEntry userEntry) {
+      this(myself, sessionLifetimeMs, userEntry, false);
+    }
+  }
 }

@@ -15,6 +15,7 @@ import jakarta.inject.Singleton;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -37,6 +38,7 @@ public class UserMyselfCache {
   private final Cache<String, UserMyself> cache;
   private final ConcurrentHashMap<String, String> tokenToUserId;
   private final ConcurrentHashMap<String, String> userIdToToken;
+  private final Set<String> calendarResourceTokens = ConcurrentHashMap.newKeySet();
   private final CacheSettings settings;
   private final Clock clock;
 
@@ -57,6 +59,7 @@ public class UserMyselfCache {
             .removalListener(
                 (String key, UserMyself value, RemovalCause cause) -> {
                   if (key != null && !holdsToken(key)) {
+                    calendarResourceTokens.remove(key);
                     String userId = tokenToUserId.remove(key);
                     if (userId != null) {
                       userIdToToken.remove(userId, key);
@@ -79,11 +82,25 @@ public class UserMyselfCache {
   }
 
   public void put(String token, String userId, UserMyself myself, long expiresAt) {
+    put(token, userId, myself, expiresAt, false);
+  }
+
+  public boolean isCalendarResource(String token) {
+    return calendarResourceTokens.contains(token);
+  }
+
+  public void put(
+      String token, String userId, UserMyself myself, long expiresAt, boolean calendarResource) {
     long remainingMs = Math.max(0, expiresAt - clock.millis());
     Duration ttl = capTtl(remainingMs);
 
     cache.policy().expireVariably().orElseThrow().put(token, myself, ttl);
     tokenToUserId.put(token, userId);
+    if (calendarResource) {
+      calendarResourceTokens.add(token);
+    } else {
+      calendarResourceTokens.remove(token);
+    }
 
     // Atomically update userId→token index; capture displaced token (if different)
     String[] displaced = {null};
@@ -110,6 +127,7 @@ public class UserMyselfCache {
     cache.invalidateAll();
     tokenToUserId.clear();
     userIdToToken.clear();
+    calendarResourceTokens.clear();
   }
 
   public boolean isCacheEnabled() {

@@ -97,7 +97,7 @@ public class UserService {
 
     Optional<UserMyself> cached = userMyselfCache.getByToken(token);
     if (cached.isPresent()) {
-      if (revocation.isRevoked(token)) {
+      if (revocation.isRevoked(token, userMyselfCache.isCalendarResource(token))) {
         userMyselfCache.invalidateByToken(token);
         logger.debug("GetUserMyself: cached token no longer registered");
         return Optional.empty();
@@ -115,7 +115,7 @@ public class UserService {
   }
 
   private boolean revoked(String token) {
-    if (!revocation.isRevoked(token)) {
+    if (!revocation.isRevoked(token, userMyselfCache.isCalendarResource(token))) {
       return false;
     }
     userMyselfCache.invalidateByToken(token);
@@ -135,7 +135,9 @@ public class UserService {
         Math.min(authenticated.get().sessionLifetimeMs(), userEntry.cacheTtl().toMillis());
     if (lifetimeMs > 0) {
       long expiresAt = userMyselfCache.computeExpiresAt(lifetimeMs);
-      myself = cacheMyself(myself.userId(), token, myself, expiresAt);
+      myself =
+          cacheMyself(
+              myself.userId(), token, myself, expiresAt, authenticated.get().calendarResource());
     }
     logger.debug("GetUserMyself resolved from the directory for userId {}", myself.userId());
     return Optional.of(myself);
@@ -206,11 +208,12 @@ public class UserService {
     return entry.info();
   }
 
-  private UserMyself cacheMyself(String userId, String token, UserMyself myself, long expiresAt) {
+  private UserMyself cacheMyself(
+      String userId, String token, UserMyself myself, long expiresAt, boolean calendarResource) {
     if (!userMyselfCache.isCacheEnabled()) {
       return myself;
     }
-    userMyselfCache.put(token, userId, myself, expiresAt);
+    userMyselfCache.put(token, userId, myself, expiresAt, calendarResource);
     return myself;
   }
 

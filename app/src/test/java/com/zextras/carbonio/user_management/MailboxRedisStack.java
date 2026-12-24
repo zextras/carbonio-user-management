@@ -9,11 +9,7 @@ import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 import redis.clients.jedis.Jedis;
 
-/**
- * A Redis on the network of the mailbox stack. The mailbox and the application share one global
- * config attribute, so the URL uses the gateway of that network, which both the mailbox container
- * and the test host reach through the published port.
- */
+/** A Redis on the mailbox network, addressed by that network's gateway from both sides. */
 public final class MailboxRedisStack {
 
   private static final int PORT = 6379;

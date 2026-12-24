@@ -240,4 +240,17 @@ class UserMyselfCacheTest {
     assertThat(cache.getByToken("token-A")).contains(myself1);
     assertThat(cache.getByToken("token-B")).contains(myself2);
   }
+
+  @Test
+  void theCalendarResourceFlagLivesAndDiesWithTheEntry() {
+    cache.put("token-abc", "user-1", sampleMyself(), 30_000L, true);
+    assertThat(cache.isCalendarResource("token-abc")).isTrue();
+
+    cache.invalidateByToken("token-abc");
+    assertThat(cache.isCalendarResource("token-abc")).isFalse();
+
+    cache.put("token-abc", "user-1", sampleMyself(), 30_000L, true);
+    cache.put("token-abc", "user-1", sampleMyself(), 30_000L);
+    assertThat(cache.isCalendarResource("token-abc")).isFalse();
+  }
 }

@@ -43,7 +43,7 @@ public class AuthTokenVerifier implements TokenRevocation {
   }
 
   @Override
-  public boolean isRevoked(String encoded) {
+  public boolean isRevoked(String encoded, boolean calendarResource) {
     if (!registry.revalidatesCachedResults()) {
       return false;
     }
@@ -54,8 +54,7 @@ public class AuthTokenVerifier implements TokenRevocation {
     if (!claims.get().isZimbraUser()) {
       return false;
     }
-    Optional<SessionAccount> account = cachedDirectory.accountById(claims.get().accountId());
-    return account.isEmpty() || !registry.isRegistered(account.get().account(), claims.get());
+    return !registry.isRegistered(calendarResource, claims.get());
   }
 
   public Optional<VerifiedToken> verify(String encoded) {

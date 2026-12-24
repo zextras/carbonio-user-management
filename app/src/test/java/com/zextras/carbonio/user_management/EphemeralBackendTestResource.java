@@ -8,11 +8,7 @@ import com.zextras.carbonio.user_management.testsupport.RedisTestServer;
 import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import java.util.Map;
 
-/**
- * Sets {@code zimbraEphemeralBackendURL} on the global config of the shared stack before the
- * application starts, and removes it when the application stops. The tokens are still issued by the
- * mailbox, which keeps writing them to LDAP.
- */
+/** Sets zimbraEphemeralBackendURL on the shared LDAP before the application starts. */
 public abstract class EphemeralBackendTestResource implements QuarkusTestResourceLifecycleManager {
 
   abstract String url();

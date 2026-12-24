@@ -226,7 +226,7 @@ class UserServiceTest {
       assertThat(result.get().cosId()).isEqualTo("cos-1");
       assertThat(result.get().domainId()).isEqualTo("dom-1");
       assertThat(result.get().isGlobalAdmin()).isFalse();
-      verify(userMyselfCache).put(eq("token-1"), eq("user-1"), any(), anyLong());
+      verify(userMyselfCache).put(eq("token-1"), eq("user-1"), any(), anyLong(), eq(false));
     }
 
     @Test
@@ -625,7 +625,7 @@ class UserServiceTest {
     void aRevokedCachedResultIsDroppedAndAnswersEmptyWithoutAskingTheDirectory() {
       UserService service =
           new UserService(
-              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), token -> true);
+              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), (token, calendarResource) -> true);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
 
       assertThat(service.getUserMyself("t")).isEmpty();
@@ -638,7 +638,7 @@ class UserServiceTest {
     void aResultCachedByAConcurrentLeaderIsRevalidatedBeforeItIsServed() {
       UserService service =
           new UserService(
-              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), token -> true);
+              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), (token, calendarResource) -> true);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.empty(), Optional.of(myself()));
 
       assertThat(service.getUserMyself("t")).isEmpty();
@@ -647,10 +647,31 @@ class UserServiceTest {
     }
 
     @Test
+    void theRevocationCheckReceivesTheCalendarResourceFlagOfTheCachedEntry() {
+      boolean[] seen = {false};
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> {
+                seen[0] = calendarResource;
+                return false;
+              });
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+      when(userMyselfCache.isCalendarResource("t")).thenReturn(true);
+
+      service.getUserMyself("t");
+
+      assertThat(seen[0]).isTrue();
+    }
+
+    @Test
     void aNonRevokedCachedResultIsServed() {
       UserService service =
           new UserService(
-              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), token -> false);
+              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), (token, calendarResource) -> false);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
 
       assertThat(service.getUserMyself("t")).contains(myself());
@@ -665,7 +686,7 @@ class UserServiceTest {
               userInfoCache,
               userMyselfCache,
               LdapSettings.defaults(),
-              token -> {
+              (token, calendarResource) -> {
                 throw new DirectoryException("down", null);
               });
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
