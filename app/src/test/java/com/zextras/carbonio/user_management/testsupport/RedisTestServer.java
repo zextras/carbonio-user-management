@@ -15,6 +15,7 @@ public final class RedisTestServer {
   private static final int PORT = 6379;
 
   private static GenericContainer<?> container;
+  private static boolean paused;
 
   private RedisTestServer() {}
 
@@ -44,14 +45,18 @@ public final class RedisTestServer {
     return new Jedis(host(), port());
   }
 
-  public static void pause() {
+  public static synchronized void pause() {
     GenericContainer<?> redis = container();
     redis.getDockerClient().pauseContainerCmd(redis.getContainerId()).exec();
+    paused = true;
   }
 
-  public static void unpause() {
-    GenericContainer<?> redis = container();
-    redis.getDockerClient().unpauseContainerCmd(redis.getContainerId()).exec();
+  public static synchronized void unpause() {
+    if (paused) {
+      GenericContainer<?> redis = container();
+      redis.getDockerClient().unpauseContainerCmd(redis.getContainerId()).exec();
+      paused = false;
+    }
   }
 
   public static void killClientConnections() {

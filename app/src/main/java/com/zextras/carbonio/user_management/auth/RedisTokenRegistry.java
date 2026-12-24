@@ -45,18 +45,24 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   }
 
   static JedisPool newPool(Redis backend) {
+    return new JedisPool(
+        poolConfig(backend), new HostAndPort(backend.host(), backend.port()), clientConfig());
+  }
+
+  static JedisPoolConfig poolConfig(Redis backend) {
     JedisPoolConfig config = new JedisPoolConfig();
     config.setMaxTotal(backend.poolSize());
     config.setMaxIdle(Math.min(config.getMaxIdle(), backend.poolSize()));
     config.setMaxWait(Duration.ofMillis(backend.maxWaitMillis()));
     config.setJmxEnabled(false);
-    return new JedisPool(
-        config,
-        new HostAndPort(backend.host(), backend.port()),
-        DefaultJedisClientConfig.builder()
-            .connectionTimeoutMillis(REDIS_CONNECT_TIMEOUT_MILLIS)
-            .socketTimeoutMillis(REDIS_SOCKET_TIMEOUT_MILLIS)
-            .build());
+    return config;
+  }
+
+  static DefaultJedisClientConfig clientConfig() {
+    return DefaultJedisClientConfig.builder()
+        .connectionTimeoutMillis(REDIS_CONNECT_TIMEOUT_MILLIS)
+        .socketTimeoutMillis(REDIS_SOCKET_TIMEOUT_MILLIS)
+        .build();
   }
 
   static String key(String accountId, int tokenId) {
