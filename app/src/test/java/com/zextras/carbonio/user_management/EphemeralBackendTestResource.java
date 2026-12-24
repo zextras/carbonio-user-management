@@ -42,4 +42,24 @@ public abstract class EphemeralBackendTestResource implements QuarkusTestResourc
       return "ldap://default";
     }
   }
+
+  public static class MailboxRedis extends EphemeralBackendTestResource {
+    @Override
+    String url() {
+      return MailboxRedisStack.start();
+    }
+
+    @Override
+    public Map<String, String> start() {
+      Map<String, String> config = super.start();
+      MailboxStackTestResource.mailboxExec("zmprov fc config");
+      return config;
+    }
+
+    @Override
+    public void stop() {
+      super.stop();
+      MailboxStackTestResource.mailboxExec("zmprov fc config");
+    }
+  }
 }

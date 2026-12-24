@@ -219,6 +219,31 @@ public class MailboxStackTestResource implements QuarkusTestResourceLifecycleMan
     }
   }
 
+  public static Network network() {
+    return network;
+  }
+
+  public static String mailboxExec(String command) {
+    try {
+      var result = mailbox.execInContainer("sh", "-c", command);
+      if (result.getExitCode() != 0) {
+        throw new IllegalStateException(
+            command
+                + " failed: exit="
+                + result.getExitCode()
+                + " stdout="
+                + result.getStdout()
+                + " stderr="
+                + result.getStderr());
+      }
+      return result.getStdout();
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("Cannot run " + command + " in the mailbox", e);
+    }
+  }
+
   public static void setGlobalConfig(String attribute, String value) {
     try (LDAPConnection admin =
         new LDAPConnection(
