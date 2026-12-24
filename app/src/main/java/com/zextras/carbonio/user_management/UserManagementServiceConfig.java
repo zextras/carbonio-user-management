@@ -108,6 +108,11 @@ public final class UserManagementServiceConfig {
   public static final long LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS = 30_000;
   public static final long LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS = 30_000;
   public static final long LDAP_WAIT_BUDGET_MARGIN_MILLIS = 2_000;
+  public static final int DEFAULT_REDIS_PORT = 6379;
+  public static final int DEFAULT_REDIS_POOL_SIZE = 8;
+  public static final long DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS = 1_000;
+  public static final int REDIS_CONNECT_TIMEOUT_MILLIS = 1_000;
+  public static final int REDIS_SOCKET_TIMEOUT_MILLIS = 1_000;
 
   public static final String AUTH_TOKEN_KEY = "ZM_AUTH_TOKEN";
 
@@ -138,6 +143,9 @@ public final class UserManagementServiceConfig {
     public static final String LOCALE = "zimbraLocale";
     public static final String AUTH_TOKEN_KEY = "zimbraAuthTokenKey";
     public static final String AUTH_TOKENS = "zimbraAuthTokens";
+    public static final String EPHEMERAL_BACKEND_URL = "zimbraEphemeralBackendURL";
+    public static final String SSDB_RESOURCE_POOL_SIZE = "zimbraSSDBResourcePoolSize";
+    public static final String SSDB_RESOURCE_POOL_TIMEOUT = "zimbraSSDBResourcePoolTimeout";
   }
 
   public static final class ZimbraObjectClasses {
