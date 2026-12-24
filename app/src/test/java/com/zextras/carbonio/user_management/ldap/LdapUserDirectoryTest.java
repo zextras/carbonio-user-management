@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
+import com.unboundid.ldap.sdk.Attribute;
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
@@ -15,6 +16,7 @@ import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +36,9 @@ class LdapUserDirectoryTest {
   private static final String EXPLICIT_COS_USER_ID = "a0000000-0000-0000-0000-000000000002";
   private static final String GUEST_ID = "a0000000-0000-0000-0000-000000000003";
   private static final String SECOND_USER_ID = "a0000000-0000-0000-0000-000000000004";
+  private static final String BARE_ID = "a0000000-0000-0000-0000-000000000005";
+  private static final String ODD_ID = "a0000000-0000-0000-0000-000000000006";
+  private static final String NO_DOMAIN_ID = "a0000000-0000-0000-0000-000000000007";
 
   private InMemoryDirectoryServer server;
   private LdapUserDirectory directory;
@@ -122,6 +127,20 @@ class LdapUserDirectoryTest {
         "uid: second",
         "zimbraId: " + SECOND_USER_ID,
         "zimbraMailDeliveryAddress: second@example.com");
+    server.add(
+        "dn: uid=bare," + BASE, "objectClass: zimbraAccount", "uid: bare", "zimbraId: " + BARE_ID);
+    server.add(
+        "dn: uid=odd," + BASE,
+        "objectClass: zimbraAccount",
+        "uid: odd",
+        "zimbraId: " + ODD_ID,
+        "zimbraMailDeliveryAddress: odd@example.com",
+        "zimbraAccountStatus: not-a-status",
+        "zimbraCOSId: " + EXPLICIT_COS_ID,
+        "zimbraMailHost: missing-server.example.com",
+        "carbonioFeaturefilesenabled: TRUE",
+        "carbonioWscMaxGroupMembers: 10",
+        "carbonioWscMaxGroupMembers: 20");
 
     directory = directoryOver(new LdapDirectory(server.getConnectionPool(2), BASE));
   }
@@ -407,6 +426,78 @@ class LdapUserDirectoryTest {
       server.modify(
           "cn=domaincos," + BASE, new Modification(ModificationType.DELETE, "zimbraPrefLocale"));
       assertThat(myself(USER_ID).locale()).isEqualTo("fr");
+    }
+  }
+
+  @Nested
+  class UnusualAccounts {
+
+    private UserInfo info(Entry entry) throws Exception {
+      CachedDirectory cached = cachedOver(new LdapDirectory(server.getConnectionPool(1), BASE));
+      return UserMapper.toUserInfo(new AccountResolver(cached).resolve(CompactAccount.from(entry)));
+    }
+
+    private UserMyself myself(Entry entry) throws Exception {
+      CachedDirectory cached = cachedOver(new LdapDirectory(server.getConnectionPool(1), BASE));
+      return UserMapper.toUserMyself(
+          new AccountResolver(cached).resolve(CompactAccount.from(entry)), cached::serverByName);
+    }
+
+    private Entry stored(String id) throws Exception {
+      return new LdapDirectory(server.getConnectionPool(1), BASE).accountById(id).orElseThrow();
+    }
+
+    @Test
+    void anAccountOutsideAnyDomainHasAnEmptyDomain() throws Exception {
+      Entry entry =
+          new Entry("uid=nodomain,cn=admins,cn=zimbra", new Attribute("zimbraId", NO_DOMAIN_ID));
+
+      assertThat(info(entry))
+          .isEqualTo(
+              new UserInfo(
+                  NO_DOMAIN_ID,
+                  "nodomain",
+                  "",
+                  "",
+                  "ACTIVE",
+                  "INTERNAL",
+                  DEFAULT_COS_ID,
+                  null,
+                  false));
+      assertThat(myself(entry).domain()).isEmpty();
+      assertThat(myself(entry).domainId()).isNull();
+    }
+
+    @Test
+    void anAccountWithoutAnAddressIsNamedFromItsDn() throws Exception {
+      Entry entry = stored(BARE_ID);
+
+      assertThat(myself(entry))
+          .isEqualTo(
+              new UserMyself(
+                  BARE_ID,
+                  "bare@root",
+                  "",
+                  "root",
+                  "ACTIVE",
+                  "INTERNAL",
+                  DEFAULT_COS_ID,
+                  null,
+                  false,
+                  "it",
+                  List.of("carbonioFeatureChatsEnabled"),
+                  Map.of()));
+    }
+
+    @Test
+    void unusualValuesMapLikeMailbox() throws Exception {
+      Entry entry = stored(ODD_ID);
+
+      assertThat(info(entry).status()).isEqualTo("ACTIVE");
+      UserMyself odd = myself(entry);
+      assertThat(odd.features()).containsExactly("carbonioFeatureFilesEnabled");
+      assertThat(odd.capabilities()).containsExactly(Map.entry("carbonioWscMaxGroupMembers", "10"));
+      assertThat(odd.locale()).isEqualTo("it");
     }
   }
 

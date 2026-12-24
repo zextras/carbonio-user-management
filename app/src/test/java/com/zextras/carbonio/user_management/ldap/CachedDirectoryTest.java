@@ -249,6 +249,18 @@ class CachedDirectoryTest {
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
   }
 
+  @Test
+  void aLocalPartWithoutAnyDefaultDomainIsAnIllegalArgument() throws Exception {
+    server.modify(
+        "cn=config,cn=zimbra",
+        new Modification(ModificationType.DELETE, "zimbraDefaultDomainName"));
+    CachedDirectory directory = cache(TTL_SECONDS, 100);
+
+    assertThatThrownBy(() -> directory.fixupAddress("user"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(directory.fixupAddress("user@example.org")).isEqualTo("user@example.org");
+  }
+
   private final class SlowConfig extends LdapDirectory {
     final AtomicInteger reads = new AtomicInteger();
     final AtomicInteger running = new AtomicInteger();

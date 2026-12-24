@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.unboundid.ldap.listener.InMemoryDirectoryServer;
+import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
+import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.SingleServerSet;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.NetworkingConfigService;
@@ -16,6 +19,8 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class LdapConnectionPoolProducerTest {
 
@@ -63,6 +68,39 @@ class LdapConnectionPoolProducerTest {
     assertThatThrownBy(producer::ldapConnectionPool)
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining(ApplicationConfig.LDAP_USERNAME);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, false", "false, true"})
+  void startTlsIsNegotiatedOnEveryConnectionOnlyWhenConfigured(String startTls, boolean connects)
+      throws Exception {
+    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig("dc=root");
+    config.addAdditionalBindCredentials("cn=admin", "secret");
+    InMemoryDirectoryServer server = new InMemoryDirectoryServer(config);
+    server.startListening();
+    try {
+      NetworkingConfigService networking = mock(NetworkingConfigService.class);
+      when(networking.get(NetworkingConfig.LDAP_URL))
+          .thenReturn(Optional.of("ldap://127.0.0.1:" + server.getListenPort()));
+      when(networking.get(NetworkingConfig.LDAP_STARTTLS)).thenReturn(Optional.of(startTls));
+      ApplicationConfigService application = mock(ApplicationConfigService.class);
+      when(application.get(ApplicationConfig.LDAP_USERNAME)).thenReturn(Optional.of("cn=admin"));
+      when(application.get(ApplicationConfig.LDAP_PASSWORD)).thenReturn(Optional.of("secret"));
+      LdapConnectionPoolProducer producer =
+          new LdapConnectionPoolProducer(networking, application, LdapSettings.defaults());
+      LDAPConnectionPool pool = producer.ldapConnectionPool();
+      try {
+        if (connects) {
+          assertThat(pool.getRootDSE()).isNotNull();
+        } else {
+          assertThatThrownBy(pool::getRootDSE).isInstanceOf(LDAPException.class);
+        }
+      } finally {
+        pool.close();
+      }
+    } finally {
+      server.shutDown(true);
+    }
   }
 
   private static LdapConnectionPoolProducer producerWithCredentials(

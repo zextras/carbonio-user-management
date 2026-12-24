@@ -7,6 +7,7 @@ package com.zextras.carbonio.user_management.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -17,6 +18,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Ticker;
+import com.zextras.carbonio.user_management.auth.TokenStoreUnavailableException;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
@@ -34,6 +36,9 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class UserServiceTest {
 
@@ -97,6 +102,36 @@ class UserServiceTest {
 
   private AuthenticatedUser sampleAuthenticated() {
     return new AuthenticatedUser(sampleMyself(), 3_600_000L, entry(sampleUserInfo()));
+  }
+
+  enum Lookup {
+    MYSELF,
+    ID
+  }
+
+  @Nested
+  class DisabledCacheTests {
+
+    @ParameterizedTest
+    @EnumSource(Lookup.class)
+    void aDisabledCacheStoresNothing(Lookup lookup) throws Exception {
+      when(userMyselfCache.isCacheEnabled()).thenReturn(false);
+      when(userInfoCache.isCacheEnabled()).thenReturn(false);
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1")).thenReturn(Optional.of(sampleAuthenticated()));
+      when(directory.byId("user-1")).thenReturn(Optional.of(entry(sampleUserInfo())));
+      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
+
+      if (lookup == Lookup.MYSELF) {
+        assertThat(userService.getUserMyself("token-1")).contains(sampleMyself());
+      } else {
+        assertThat(userService.getUserById("user-1")).contains(sampleUserInfo());
+      }
+
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong(), anyBoolean());
+      verify(userInfoCache, never()).put(any(), any(), any());
+    }
   }
 
   @Nested
@@ -638,20 +673,28 @@ class UserServiceTest {
       verifyNoInteractions(directory);
     }
 
-    @Test
-    void aResultCachedByAConcurrentLeaderIsRevalidatedBeforeItIsServed() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aResultCachedByAConcurrentLeaderIsRevalidatedBeforeItIsServed(boolean revoked) {
       UserService service =
           new UserService(
               directory,
               userInfoCache,
               userMyselfCache,
               LdapSettings.defaults(),
-              (token, calendarResource) -> true);
+              (token, calendarResource) -> revoked);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.empty(), Optional.of(myself()));
 
-      assertThat(service.getUserMyself("t")).isEmpty();
+      Optional<UserMyself> result = service.getUserMyself("t");
 
-      verify(userMyselfCache).invalidateByToken("t");
+      if (revoked) {
+        assertThat(result).isEmpty();
+        verify(userMyselfCache).invalidateByToken("t");
+      } else {
+        assertThat(result).contains(myself());
+        verify(userMyselfCache, never()).invalidateByToken("t");
+        verifyNoInteractions(directory);
+      }
     }
 
     @Test
@@ -699,11 +742,12 @@ class UserServiceTest {
               userMyselfCache,
               LdapSettings.defaults(),
               (token, calendarResource) -> {
-                throw new DirectoryException("down", null);
+                throw new TokenStoreUnavailableException("down", null);
               });
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
 
-      assertThatThrownBy(() -> service.getUserMyself("t")).isInstanceOf(DirectoryException.class);
+      assertThatThrownBy(() -> service.getUserMyself("t"))
+          .isInstanceOf(TokenStoreUnavailableException.class);
     }
   }
 }
