@@ -309,7 +309,8 @@ class RedisAuthTokenTest {
   }
 
   @Test
-  void aCachedResultCheckReadsOnlyTheConfigInTheBackgroundWhenOnlyTheConfigExpired() throws Exception {
+  void aCachedResultCheckReadsOnlyTheConfigInTheBackgroundWhenOnlyTheConfigExpired()
+      throws Exception {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
