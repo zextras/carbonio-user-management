@@ -234,5 +234,4 @@ class UserServiceCoalesceTest {
       leader.get(10, TimeUnit.SECONDS);
     }
   }
-
 }

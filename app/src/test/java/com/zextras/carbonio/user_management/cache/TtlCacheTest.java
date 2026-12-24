@@ -120,9 +120,7 @@ class TtlCacheTest {
   void aWaiterWhoseLeaderNeverFinishesFailsWithinTheBudgetWithoutLoading() throws Exception {
     TtlCache<String, String> cache =
         new TtlCache<>(
-            TestCacheSettings.of(100, 1000, time.ticker()),
-            time.ticker(),
-            Duration.ofMillis(300));
+            TestCacheSettings.of(100, 1000, time.ticker()), time.ticker(), Duration.ofMillis(300));
     CountDownLatch leaderStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicInteger waiterLoads = new AtomicInteger();

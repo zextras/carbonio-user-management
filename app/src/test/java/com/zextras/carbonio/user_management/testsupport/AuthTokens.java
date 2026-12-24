@@ -18,11 +18,7 @@ public final class AuthTokens {
 
   public static String token(String version, String keyHex, Map<String, String> claims) {
     String data = hexData(claims);
-    return version
-        + "_"
-        + hmacHex(data, HexFormat.of().parseHex(keyHex))
-        + "_"
-        + data;
+    return version + "_" + hmacHex(data, HexFormat.of().parseHex(keyHex)) + "_" + data;
   }
 
   private static String hmacHex(String data, byte[] key) {
@@ -63,7 +59,6 @@ public final class AuthTokens {
   }
 
   public static String zimbra(String accountId, String tokenId, long expiresAtMillis) {
-    return token(
-        "0", ZimbraLdap.KEY_HEX, zimbraClaims(accountId, tokenId, expiresAtMillis));
+    return token("0", ZimbraLdap.KEY_HEX, zimbraClaims(accountId, tokenId, expiresAtMillis));
   }
 }

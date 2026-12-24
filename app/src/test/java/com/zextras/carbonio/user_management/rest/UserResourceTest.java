@@ -103,7 +103,6 @@ class UserResourceTest {
 
       assertThat(response.getStatus()).isEqualTo(401);
     }
-
   }
 
   @Nested
@@ -123,7 +122,6 @@ class UserResourceTest {
       assertThat(dto.domainId()).isEqualTo("dom-1");
       assertThat(dto.isGlobalAdmin()).isTrue();
     }
-
   }
 
   @Nested
@@ -137,7 +135,6 @@ class UserResourceTest {
 
       assertThat(response.getStatus()).isEqualTo(404);
     }
-
   }
 
   @Nested
@@ -160,7 +157,6 @@ class UserResourceTest {
       assertThat(dtos.get(0).userId()).isEqualTo("id-1");
       assertThat(dtos.get(1).status()).isEqualTo("CLOSED");
     }
-
   }
 
   enum Endpoint {
