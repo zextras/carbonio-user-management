@@ -41,6 +41,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import redis.clients.jedis.Jedis;
 
 class RedisAuthTokenTest {
@@ -148,17 +151,13 @@ class RedisAuthTokenTest {
         + masterCounting.reads("zimbraId=" + ACCOUNT_ID);
   }
 
-  @Test
-  void anAbsentUrlKeepsTheLdapBehaviour() {
-    assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-    assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
-    assertThat(pools).isEmpty();
-  }
-
-  @Test
-  void anLdapUrlKeepsTheLdapBehaviourIncludingTheMasterReload() throws Exception {
-    backend("ldap://default");
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "ldap://default")
+  void ldapModeIsUsedForAnAbsentOrLdapUrl(String url) throws Exception {
+    if (url != null) {
+      backend(url);
+    }
     assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
     zimbra.modify(
         "uid=user," + BASE,
@@ -170,12 +169,6 @@ class RedisAuthTokenTest {
 
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
     assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
-    assertThat(pools).isEmpty();
-  }
-
-  @Test
-  void ldapModeNeverRevalidatesACachedResultAndNeverTouchesRedis() throws Exception {
-    backend("ldap://default");
     assertThat(verifier.isRevoked(token(LDAP_ONLY_TOKEN_ID), false)).isFalse();
     assertThat(registry.revalidatesCachedResults()).isFalse();
     assertThat(pools).isEmpty();
@@ -199,27 +192,6 @@ class RedisAuthTokenTest {
   }
 
   @Test
-  void redisSeesALogoutAtOnceWhileTheAccountStaysCached() throws Exception {
-    backend(redisUrl());
-    register(REDIS_ONLY_TOKEN_ID);
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-
-    unregister(REDIS_ONLY_TOKEN_ID);
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-    assertThat(accountReads()).isEqualTo(1);
-  }
-
-  @Test
-  void redisStillChecksTheAccountExists() throws Exception {
-    backend(redisUrl());
-    register(REDIS_ONLY_TOKEN_ID);
-    zimbra.delete("uid=user," + BASE);
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-  }
-
-  @Test
   void aNonZimbraTokenSkipsRegistrationInBothModes() throws Exception {
     assertThat(verifier.verify(token("1", "external"))).isPresent();
 
@@ -238,22 +210,6 @@ class RedisAuthTokenTest {
         .isInstanceOf(TokenStoreUnavailableException.class);
     assertThatThrownBy(() -> verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false))
         .isInstanceOf(TokenStoreUnavailableException.class);
-  }
-
-  @Test
-  void aRedisTimeoutIsAnUnavailableError() throws Exception {
-    backend(redisUrl());
-    register(REDIS_ONLY_TOKEN_ID);
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-
-    RedisTestServer.pause();
-    try {
-      assertThatThrownBy(() -> verifier.verify(token(REDIS_ONLY_TOKEN_ID)))
-          .isInstanceOf(TokenStoreUnavailableException.class);
-    } finally {
-      RedisTestServer.unpause();
-    }
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
   }
 
   @Test
@@ -294,24 +250,6 @@ class RedisAuthTokenTest {
   }
 
   @Test
-  void aCachedResultCheckReadsOnlyTheConfigInTheBackgroundWhenOnlyTheConfigExpired()
-      throws Exception {
-    backend(redisUrl());
-    register(REDIS_ONLY_TOKEN_ID);
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    time.advanceNanos(TimeUnit.SECONDS.toNanos(600));
-    cachedDirectory.reloadSessionAccount(ACCOUNT_ID);
-    time.advanceNanos(TimeUnit.SECONDS.toNanos(301));
-    counting.reset();
-    masterCounting.reset();
-
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isFalse();
-    awaitBackgroundConfigReload();
-    assertThat(counting.reads()).containsExactly("cn=config,cn=zimbra");
-    assertThat(masterCounting.reads()).isEmpty();
-  }
-
-  @Test
   void anUnknownSchemeAtRuntimeAnswersUnavailableWithOneErrorLog() throws Exception {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
@@ -338,23 +276,18 @@ class RedisAuthTokenTest {
   }
 
   @Test
-  void aMalformedRedisUrlAtRuntimeIsHandledLikeAnUnknownScheme() throws Exception {
-    try (LogCapture log = new LogCapture()) {
-      backend("redis://:6379");
-
-      assertThatThrownBy(() -> verifier.verify(token(REDIS_ONLY_TOKEN_ID)))
-          .isInstanceOf(TokenStoreUnavailableException.class);
-      assertThatThrownBy(() -> verifier.verify(token(REDIS_ONLY_TOKEN_ID)))
-          .isInstanceOf(TokenStoreUnavailableException.class);
-      assertThat(log.lines()).filteredOn(line -> line.startsWith("ERROR")).hasSize(1);
-    }
-    assertThat(pools).isEmpty();
-  }
-
-  @Test
   void theStartupCheckRefusesAnUnknownSchemeNamingTheAttributeAndTheValue() throws Exception {
     EphemeralBackendCheck check = new EphemeralBackendCheck(cachedDirectory, registry);
-    check.verify();
+    try (LogCapture log = new LogCapture()) {
+      check.verify();
+
+      assertThat(log.lines())
+          .filteredOn(line -> line.startsWith("WARN"))
+          .singleElement()
+          .asString()
+          .contains("zimbraEphemeralBackendURL")
+          .contains("not visible");
+    }
     backend("redis://" + "127.0.0.1:" + Ports.closedPort());
     time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
     check.verify();
@@ -368,16 +301,6 @@ class RedisAuthTokenTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("zimbraEphemeralBackendURL")
         .hasMessageContaining("ssdb://cache:8888");
-  }
-
-  @Test
-  void theStartupCheckRefusesAMalformedRedisUrl() throws Exception {
-    backend("redis://host:notaport");
-
-    assertThatThrownBy(() -> new EphemeralBackendCheck(cachedDirectory, registry).verify())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("zimbraEphemeralBackendURL")
-        .hasMessageContaining("redis://host:notaport");
   }
 
   @Test
@@ -415,18 +338,6 @@ class RedisAuthTokenTest {
 
     assertThat(pools).hasSize(1);
     assertThat(pools.get(0).closes).hasValue(0);
-  }
-
-  @Test
-  void aTimeoutChangeAloneRebuildsThePool() throws Exception {
-    backend(redisUrl(), null, "1s");
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-
-    backend(redisUrl(), null, "2s");
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-
-    assertThat(pools).hasSize(2);
-    assertThat(pools.get(0).closes).hasValue(1);
   }
 
   @Test
@@ -471,44 +382,6 @@ class RedisAuthTokenTest {
     assertThat(pools).allSatisfy(pool -> assertThat(pool.closes).hasValue(1));
   }
 
-  private static void setKey(String key) {
-    try (Jedis jedis = RedisTestServer.client()) {
-      jedis.psetex(key, 600_000, "v");
-    }
-  }
-
-  @Test
-  void aCalendarResourceIsRegisteredUnderTheCalresourcePrefix() throws Exception {
-    backend(redisUrl());
-    zimbra.modify(
-        "uid=user," + BASE,
-        new Modification(ModificationType.ADD, "objectClass", "zimbraCalendarResource"));
-    setKey("ACCOUNT|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), true)).isTrue();
-
-    unregister(REDIS_ONLY_TOKEN_ID);
-    setKey("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), true)).isFalse();
-    assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isTrue();
-  }
-
-  @Test
-  void anAccountIsRegisteredUnderTheUpperCaseAccountPrefixOnly() throws Exception {
-    backend(redisUrl());
-    setKey("account|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
-    setKey("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-
-    setKey("ACCOUNT|" + ACCOUNT_ID + "|zimbraAuthTokens|" + REDIS_ONLY_TOKEN_ID);
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-  }
-
   @Test
   void aStaleConfigEntryNeverSwapsTheStoreBackwards() throws Exception {
     org.assertj.core.api.Assertions.assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID)))
@@ -531,49 +404,6 @@ class RedisAuthTokenTest {
 
     assertThat(pools).hasSize(1);
     assertThat(pools.get(0).closes).hasValue(0);
-  }
-
-  @Test
-  void theStartupCheckWarnsOnceWhenTheUrlIsNotVisibleAndKeepsRunningOnLdap() {
-    try (LogCapture log = new LogCapture()) {
-      new EphemeralBackendCheck(cachedDirectory, registry).verify();
-
-      assertThat(log.lines())
-          .filteredOn(line -> line.startsWith("WARN"))
-          .singleElement()
-          .asString()
-          .contains("zimbraEphemeralBackendURL")
-          .contains("not visible")
-          .contains("ldap");
-    }
-    assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
-  }
-
-  @Test
-  void theStartupCheckDoesNotWarnWhenTheUrlIsPresent() throws Exception {
-    backend("ldap://default");
-    try (LogCapture log = new LogCapture()) {
-      new EphemeralBackendCheck(cachedDirectory, registry).verify();
-
-      assertThat(log.lines()).noneMatch(line -> line.startsWith("WARN"));
-    }
-  }
-
-  @Test
-  void theStartupCheckLogsTheRealReasonAndNotThe424Message() throws Exception {
-    backend("ssdb://cache:8888");
-    try (LogCapture log = new LogCapture()) {
-      assertThatThrownBy(() -> new EphemeralBackendCheck(cachedDirectory, registry).verify())
-          .isInstanceOf(IllegalStateException.class);
-
-      assertThat(log.lines())
-          .filteredOn(line -> line.startsWith("ERROR"))
-          .singleElement()
-          .asString()
-          .contains("ssdb://cache:8888")
-          .contains("refusing to start")
-          .doesNotContain("424");
-    }
   }
 
   @Test

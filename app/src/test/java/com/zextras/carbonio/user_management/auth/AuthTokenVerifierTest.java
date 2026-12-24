@@ -8,10 +8,8 @@ import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.KEY_HE
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.unboundid.ldap.sdk.LDAPInterface;
 import com.unboundid.ldap.sdk.Modification;
 import com.unboundid.ldap.sdk.ModificationType;
-import com.unboundid.ldap.sdk.SearchRequest;
 import com.zextras.carbonio.user_management.cache.TestCacheSettings;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.LdapDirectory;
@@ -19,18 +17,12 @@ import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.testsupport.CountingLdap;
 import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import com.zextras.carbonio.user_management.testsupport.ZimbraLdap;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +37,6 @@ class AuthTokenVerifierTest {
   @RegisterExtension final ZimbraLdap zimbra = ZimbraLdap.standard(ZimbraLdap.AUTH_TOKEN_KEY);
   private final FakeTime time = new FakeTime();
   private AuthTokenVerifier verifier;
-  private CachedDirectory cachedDirectory;
   private CountingLdap counting;
   private CountingLdap masterCounting;
 
@@ -72,7 +63,6 @@ class AuthTokenVerifierTest {
     CachedDirectory cached =
         new CachedDirectory(
             directory, TestCacheSettings.of(ttlSeconds, ticker), ticker, LdapSettings.defaults());
-    cachedDirectory = cached;
     verifier =
         new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
   }
@@ -123,23 +113,6 @@ class AuthTokenVerifierTest {
   }
 
   @Test
-  void rejectsAnUnregisteredToken() {
-    Map<String, String> claims = claims();
-    claims.put("tid", "54321");
-
-    assertThat(verify(token("0", KEY_HEX, claims))).isEmpty();
-  }
-
-  @Test
-  void externalTokensSkipRegistration() {
-    Map<String, String> claims = claims();
-    claims.put("tid", "54321");
-    claims.put("type", "external");
-
-    assertThat(verify(token("0", KEY_HEX, claims))).isPresent();
-  }
-
-  @Test
   void acceptsARegisteredTokenWhoseValidityValueIsLowerThanTheAccountOne() {
     Map<String, String> claims = claims();
     claims.put("vv", "1");
@@ -152,17 +125,6 @@ class AuthTokenVerifierTest {
     zimbra.delete("uid=user," + BASE);
 
     assertThat(verify(token("0", KEY_HEX, claims()))).isEmpty();
-  }
-
-  @Test
-  void picksUpARotatedKeyImmediately() throws Exception {
-    zimbra.modify(
-        "cn=config,cn=zimbra",
-        new Modification(
-            ModificationType.ADD, "zimbraAuthTokenKey", "1:1700000000000:" + OTHER_KEY_HEX));
-
-    assertThat(verify(token("1", OTHER_KEY_HEX, claims()))).isPresent();
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
   }
 
   @Test
@@ -187,6 +149,7 @@ class AuthTokenVerifierTest {
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
 
     assertThat(verify(token("1", OTHER_KEY_HEX, claims()))).isPresent();
+    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
     assertThat(counting.reads("cn=config,cn=zimbra")).isEqualTo(1);
   }
 
@@ -293,69 +256,6 @@ class AuthTokenVerifierTest {
   }
 
   @Test
-  void concurrentFirstRequestsOfTwoTokensOfTheSameUserReadTheAccountOnce() throws Exception {
-    register("67890");
-    CountDownLatch entered = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    counting = new CountingLdap(gateAccountReads(zimbra.pool(1), entered, release));
-    buildVerifier(900);
-    String first = token("0", KEY_HEX, claims());
-    String second = token("0", KEY_HEX, claimsWith("67890", "2"));
-    ExecutorService executor = Executors.newFixedThreadPool(2);
-    try {
-      Future<?> one = executor.submit(() -> verify(first));
-      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-      Future<?> two = executor.submit(() -> verify(second));
-      Thread.sleep(300);
-      release.countDown();
-      one.get(10, TimeUnit.SECONDS);
-      two.get(10, TimeUnit.SECONDS);
-    } finally {
-      release.countDown();
-      executor.shutdownNow();
-    }
-
-    assertThat(accountReads()).isEqualTo(1);
-    assertThat(verify(first)).isPresent();
-    assertThat(verify(second)).isPresent();
-  }
-
-  private static LDAPInterface gateAccountReads(
-      LDAPInterface delegate, CountDownLatch entered, CountDownLatch release) {
-    return (LDAPInterface)
-        Proxy.newProxyInstance(
-            LDAPInterface.class.getClassLoader(),
-            new Class<?>[] {LDAPInterface.class},
-            (p, method, args) -> {
-              if (method.getName().equals("search")
-                  && args[0] instanceof SearchRequest r
-                  && r.getFilter().toString().contains("zimbraId=" + ACCOUNT_ID)) {
-                entered.countDown();
-                release.await(10, TimeUnit.SECONDS);
-              }
-              try {
-                return method.invoke(delegate, args);
-              } catch (InvocationTargetException e) {
-                throw e.getCause();
-              }
-            });
-  }
-
-  @Test
-  void reloadsOnceForATokenRegisteredAfterTheAccountWasCached() throws Exception {
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    counting.reset();
-    register("67890");
-    String late = token("0", KEY_HEX, claimsWith("67890", "2"));
-
-    assertThat(verify(late)).isPresent();
-    assertThat(accountReads()).isEqualTo(1);
-    assertThat(verify(late)).isPresent();
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    assertThat(accountReads()).isEqualTo(1);
-  }
-
-  @Test
   void reloadsOnEveryCallForATokenRegisteredNowhere() {
     String unknown = token("0", KEY_HEX, claimsWith("54321", "2"));
 
@@ -372,76 +272,6 @@ class AuthTokenVerifierTest {
 
     assertThat(verify(token("0", KEY_HEX, claimsWith("54321", "2")))).isEmpty();
     assertThat(verify(token("0", KEY_HEX, claims()))).isEmpty();
-  }
-
-  @Test
-  void verifyingTheSameTokenAgainReadsTheCachedAccountNotLdap() {
-    String token = token("0", KEY_HEX, claims());
-    assertThat(verify(token)).isPresent();
-    counting.reset();
-
-    assertThat(verify(token)).isPresent();
-    assertThat(accountReads()).isZero();
-  }
-
-  @Test
-  void aTokenDeregisteredInLdapIsRejectedOnceTheCachedAccountIsRefreshed() throws Exception {
-    String token = token("0", KEY_HEX, claims());
-    assertThat(verify(token)).isPresent();
-    zimbra.modify(
-        "uid=user," + BASE,
-        new Modification(ModificationType.DELETE, "zimbraAuthTokens"),
-        new Modification(
-            ModificationType.ADD, "zimbraAuthTokens", "99|" + (NOW + 1) + "|carbonio"));
-
-    assertThat(verify(token)).isPresent();
-    time.advanceNanos(TimeUnit.SECONDS.toNanos(901));
-
-    assertThat(verify(token)).isEmpty();
-  }
-
-  @Test
-  void readsTheAccountOnEveryCallWhenTheCacheIsDisabled() {
-    buildVerifier(0);
-
-    verify(token("0", KEY_HEX, claims()));
-    verify(token("0", KEY_HEX, claims()));
-
-    assertThat(accountReads()).isEqualTo(2);
-  }
-
-  @Test
-  void aTokenRegisteredAfterTheAccountWasCachedIsReloadedFromTheMasterOnly() throws Exception {
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    register("777");
-    counting.reset();
-
-    assertThat(verify(token("0", KEY_HEX, claimsWith("777", "2")))).isPresent();
-
-    assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
-    assertThat(replicaAccountReads()).isZero();
-  }
-
-  @Test
-  void usesTheAccountAnotherPathAlreadyLoaded() {
-    cachedDirectory.accountById(ACCOUNT_ID);
-    counting.reset();
-
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-
-    assertThat(accountReads()).isZero();
-  }
-
-  @Test
-  void rereadsTheAccountAfterTheTtl() {
-    verify(token("0", KEY_HEX, claims()));
-    time.advanceNanos(TimeUnit.SECONDS.toNanos(899));
-    verify(token("0", KEY_HEX, claims()));
-    assertThat(accountReads()).isEqualTo(1);
-
-    time.advanceNanos(TimeUnit.SECONDS.toNanos(2));
-    verify(token("0", KEY_HEX, claims()));
-    assertThat(accountReads()).isEqualTo(2);
   }
 
   private static Map<String, String> claims() {

@@ -213,6 +213,7 @@ class BackgroundConfigReloadTest {
       awaitReads(1);
       Thread.sleep(200);
       assertThat(gate.reads.get()).isEqualTo(1);
+      assertThat(cachedDirectory.cachedConfig()).isEmpty();
     } finally {
       gate.latch.countDown();
       executor.shutdownNow();
@@ -224,27 +225,6 @@ class BackgroundConfigReloadTest {
     }
     Thread.sleep(200);
     assertThat(gate.reads.get()).isEqualTo(1);
-  }
-
-  @Test
-  void aCachedHitReturnsWhileTheReloadIsStillBlocked() throws Exception {
-    String token = cachedHitScenario("ldap://default");
-    gate.latch = new CountDownLatch(1);
-    ExecutorService executor = Executors.newSingleThreadExecutor();
-    try {
-      long started = System.nanoTime();
-      Future<Boolean> hit = executor.submit(() -> service.getUserMyself(token).isPresent());
-      assertThat(hit.get(5, TimeUnit.SECONDS)).isTrue();
-      long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-
-      assertThat(elapsedMillis).isLessThan(1_000);
-      awaitReads(1);
-      assertThat(cachedDirectory.cachedConfig()).isEmpty();
-    } finally {
-      gate.latch.countDown();
-      executor.shutdownNow();
-    }
-    awaitConfigCached();
   }
 
   @Test
@@ -306,6 +286,35 @@ class BackgroundConfigReloadTest {
     advanceSeconds(11);
     assertThat(service.getUserMyself(token)).isPresent();
     awaitConfigCached();
+  }
+
+  @Test
+  void aCalendarResourceIsRevalidatedUnderItsOwnPrefixWithoutAnyLdapRead() throws Exception {
+    setBackend(RedisTestServer.url());
+    time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
+    cachedDirectory.reloadConfig(cachedDirectory.now());
+    zimbra.modify(
+        "uid=user," + BASE,
+        new Modification(ModificationType.ADD, "objectClass", "zimbraCalendarResource"));
+    try (Jedis jedis = RedisTestServer.client()) {
+      jedis.psetex("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|12345", 600_000, "v");
+    }
+    String token = token();
+    assertThat(service.getUserMyself(token)).isPresent();
+    assertThat(myselfCache.isCalendarResource(token)).isTrue();
+    zimbra.delete("uid=user," + BASE);
+    cachedDirectory.reloadSessionAccount(ACCOUNT_ID);
+    counting.reset();
+
+    assertThat(service.getUserMyself(token)).isPresent();
+    assertThat(service.getUserMyself(token)).isPresent();
+    assertThat(counting.reads()).isEmpty();
+
+    try (Jedis jedis = RedisTestServer.client()) {
+      jedis.del("CALRESOURCE|" + ACCOUNT_ID + "|zimbraAuthTokens|12345");
+    }
+
+    assertThat(service.getUserMyself(token)).isEmpty();
   }
 
   private String token() {

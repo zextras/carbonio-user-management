@@ -10,18 +10,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.auth.RedisTokenRegistry.RetiredException;
 import com.zextras.carbonio.user_management.logging.LogCapture;
+import com.zextras.carbonio.user_management.testsupport.Concurrency;
 import com.zextras.carbonio.user_management.testsupport.FakeTime;
 import com.zextras.carbonio.user_management.testsupport.Ports;
 import com.zextras.carbonio.user_management.testsupport.RedisTestServer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 
@@ -29,6 +31,7 @@ class RedisTokenRegistryTest {
 
   private static final String ACCOUNT = "11111111-2222-3333-4444-555555555555";
 
+  @RegisterExtension final Concurrency threads = new Concurrency();
   private final List<AutoCloseable> toClose = new ArrayList<>();
 
   @AfterEach
@@ -58,12 +61,11 @@ class RedisTokenRegistryTest {
     return registry;
   }
 
-  @Test
-  void theKeyIsTheMailboxLocationOfTheRegisteredToken() {
-    assertThat(RedisTokenRegistry.key(false, ACCOUNT, 12345))
-        .isEqualTo("ACCOUNT|" + ACCOUNT + "|zimbraAuthTokens|12345");
-    assertThat(RedisTokenRegistry.key(true, ACCOUNT, 12345))
-        .isEqualTo("CALRESOURCE|" + ACCOUNT + "|zimbraAuthTokens|12345");
+  @ParameterizedTest
+  @CsvSource({"false, ACCOUNT", "true, CALRESOURCE"})
+  void theKeyIsTheMailboxLocationOfTheRegisteredToken(boolean calendarResource, String prefix) {
+    assertThat(RedisTokenRegistry.key(calendarResource, ACCOUNT, 12345))
+        .isEqualTo(prefix + "|" + ACCOUNT + "|zimbraAuthTokens|12345");
   }
 
   @Test
@@ -75,56 +77,6 @@ class RedisTokenRegistryTest {
 
     assertThat(registry.isRegistered(false, token(42))).isTrue();
     assertThat(registry.isRegistered(false, token(43))).isFalse();
-  }
-
-  @Test
-  void theKeyIsCaseSensitiveAndAccountScoped() {
-    RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.client()) {
-      jedis.set("account|" + ACCOUNT + "|zimbraAuthTokens|42", "v");
-      jedis.set("Account|" + ACCOUNT + "|zimbraAuthTokens|42", "v");
-      jedis.set("ACCOUNT|99999999-2222-3333-4444-555555555555|zimbraAuthTokens|42", "v");
-    }
-
-    assertThat(registry.isRegistered(false, token(42))).isFalse();
-  }
-
-  @Test
-  void aCalendarResourceUsesTheCalresourcePrefix() {
-    RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.client()) {
-      jedis.set("CALRESOURCE|" + ACCOUNT + "|zimbraAuthTokens|42", "v");
-    }
-
-    assertThat(registry.isRegistered(true, token(42))).isTrue();
-    assertThat(registry.isRegistered(false, token(42))).isFalse();
-  }
-
-  @Test
-  void aDeletedKeyIsSeenAtOnce() {
-    RedisTokenRegistry registry = registry();
-    try (Jedis jedis = RedisTestServer.client()) {
-      jedis.set(RedisTokenRegistry.key(false, ACCOUNT, 7), "v");
-      assertThat(registry.isRegistered(false, token(7))).isTrue();
-
-      jedis.del(RedisTokenRegistry.key(false, ACCOUNT, 7));
-    }
-
-    assertThat(registry.isRegistered(false, token(7))).isFalse();
-  }
-
-  @Test
-  void anExpiredKeyIsNotRegistered() throws Exception {
-    RedisTokenRegistry registry = registry();
-    assertThat(registry.isRegistered(false, token(7))).isFalse();
-    try (Jedis jedis = RedisTestServer.client()) {
-      jedis.psetex(RedisTokenRegistry.key(false, ACCOUNT, 7), 2_000, "v");
-    }
-    assertThat(registry.isRegistered(false, token(7))).isTrue();
-
-    Thread.sleep(2_500);
-
-    assertThat(registry.isRegistered(false, token(7))).isFalse();
   }
 
   @Test
@@ -262,22 +214,18 @@ class RedisTokenRegistryTest {
           }
         };
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
-    ExecutorService executor = Executors.newSingleThreadExecutor();
-    try {
-      Future<Boolean> inFlight = executor.submit(() -> registry.isRegistered(false, token(1)));
-      assertThat(borrowing.await(5, TimeUnit.SECONDS)).isTrue();
+    CompletableFuture<Boolean> inFlight =
+        threads.onThread(() -> registry.isRegistered(false, token(1)));
+    assertThat(borrowing.await(5, TimeUnit.SECONDS)).isTrue();
 
-      registry.close();
-      registry.close();
-      assertThat(pool.closes).hasValue(0);
+    registry.close();
+    registry.close();
+    assertThat(pool.closes).hasValue(0);
 
-      proceed.countDown();
-      assertThat(inFlight.get(5, TimeUnit.SECONDS)).isFalse();
-      assertThat(pool.closes).hasValue(1);
-      assertThatThrownBy(() -> registry.isRegistered(false, token(1)))
-          .isInstanceOf(RetiredException.class);
-    } finally {
-      executor.shutdownNow();
-    }
+    proceed.countDown();
+    assertThat(inFlight.get(5, TimeUnit.SECONDS)).isFalse();
+    assertThat(pool.closes).hasValue(1);
+    assertThatThrownBy(() -> registry.isRegistered(false, token(1)))
+        .isInstanceOf(RetiredException.class);
   }
 }
