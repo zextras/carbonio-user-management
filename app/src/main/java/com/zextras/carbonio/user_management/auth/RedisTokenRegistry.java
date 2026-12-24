@@ -109,8 +109,7 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
       throw new RetiredException();
     }
     try {
-      boolean registered =
-          exists(key(calendarResource, token.accountId(), token.tokenId()));
+      boolean registered = exists(key(calendarResource, token.accountId(), token.tokenId()));
       recovered();
       return registered;
     } finally {

@@ -625,7 +625,11 @@ class UserServiceTest {
     void aRevokedCachedResultIsDroppedAndAnswersEmptyWithoutAskingTheDirectory() {
       UserService service =
           new UserService(
-              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), (token, calendarResource) -> true);
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> true);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
 
       assertThat(service.getUserMyself("t")).isEmpty();
@@ -638,7 +642,11 @@ class UserServiceTest {
     void aResultCachedByAConcurrentLeaderIsRevalidatedBeforeItIsServed() {
       UserService service =
           new UserService(
-              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), (token, calendarResource) -> true);
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> true);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.empty(), Optional.of(myself()));
 
       assertThat(service.getUserMyself("t")).isEmpty();
@@ -671,7 +679,11 @@ class UserServiceTest {
     void aNonRevokedCachedResultIsServed() {
       UserService service =
           new UserService(
-              directory, userInfoCache, userMyselfCache, LdapSettings.defaults(), (token, calendarResource) -> false);
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              (token, calendarResource) -> false);
       when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
 
       assertThat(service.getUserMyself("t")).contains(myself());
