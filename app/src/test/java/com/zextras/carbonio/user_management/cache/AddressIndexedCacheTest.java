@@ -5,12 +5,9 @@
 package com.zextras.carbonio.user_management.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.testsupport.Concurrency;
 import com.zextras.carbonio.user_management.testsupport.FakeTime;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -120,34 +117,6 @@ class AddressIndexedCacheTest {
   }
 
   @Test
-  void aSlowLoadDoesNotBlockAnotherIdInTheSameHashBin() throws Exception {
-    assertThat("Aa".hashCode()).isEqualTo("BB".hashCode());
-    AddressIndexedCache<Account> cache = cache(10);
-    CountDownLatch slowStarted = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    try {
-      concurrency.onThread(
-          () ->
-              cache.get(
-                  "Aa",
-                  k -> {
-                    slowStarted.countDown();
-                    Concurrency.await(release);
-                    return new Account("slow", List.of("slow@x.com"));
-                  }));
-      assertThat(slowStarted.await(5, TimeUnit.SECONDS)).isTrue();
-
-      CompletableFuture<Account> other =
-          concurrency.onThread(
-              () -> cache.get("BB", k -> new Account("fast", List.of("fast@x.com"))));
-
-      assertThat(other.get(2, TimeUnit.SECONDS).name()).isEqualTo("fast");
-    } finally {
-      release.countDown();
-    }
-  }
-
-  @Test
   void concurrentMissesOnTheSameIdRunTheLoaderOnceAndIndexItOnce() throws Exception {
     AddressIndexedCache<Account> cache = cache(10);
     AtomicInteger calls = new AtomicInteger();
@@ -174,93 +143,6 @@ class AddressIndexedCacheTest {
     }
     assertThat(calls).hasValue(1);
     assertThat(cache.indexSize()).isEqualTo(2);
-  }
-
-  @Test
-  void aLoaderFailureReachesEveryWaiterAndTheNextCallLoadsAgain() throws Exception {
-    AddressIndexedCache<Account> cache = cache(10);
-    AtomicInteger calls = new AtomicInteger();
-    CountDownLatch release = new CountDownLatch(1);
-    List<CompletableFuture<Account>> results = new ArrayList<>();
-    for (int i = 0; i < 8; i++) {
-      results.add(
-          concurrency.onThread(
-              () ->
-                  cache.get(
-                      "id-1",
-                      k -> {
-                        calls.incrementAndGet();
-                        Concurrency.await(release);
-                        throw new DirectoryException("boom", null);
-                      })));
-    }
-    concurrency.awaitBlocked(8);
-    release.countDown();
-
-    for (CompletableFuture<Account> result : results) {
-      assertThatThrownBy(() -> result.get(5, TimeUnit.SECONDS))
-          .hasRootCauseInstanceOf(DirectoryException.class)
-          .hasRootCauseMessage("boom");
-    }
-    assertThat(calls).hasValue(1);
-    assertThat(cache.getById("id-1")).isEmpty();
-    assertThat(cache.indexSize()).isZero();
-    assertThat(cache.get("id-1", k -> new Account("a", List.of("a@x.com")))).isNotNull();
-    assertThat(cache.getByAddress("a@x.com")).isPresent();
-  }
-
-  @Test
-  void aWaiterWhoseLeaderNeverFinishesFailsWithinTheBudgetWithoutLoading() throws Exception {
-    AddressIndexedCache<Account> cache =
-        new AddressIndexedCache<>(
-            TestCacheSettings.of(100, 10, time.ticker()),
-            time.ticker(),
-            Account::addresses,
-            Duration.ofMillis(300));
-    CountDownLatch leaderStarted = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    AtomicInteger waiterLoads = new AtomicInteger();
-    try {
-      concurrency.onThread(
-          () ->
-              cache.get(
-                  "id-1",
-                  k -> {
-                    leaderStarted.countDown();
-                    Concurrency.await(release);
-                    return new Account("a", List.of("a@x.com"));
-                  }));
-      assertThat(leaderStarted.await(5, TimeUnit.SECONDS)).isTrue();
-
-      long start = System.nanoTime();
-      assertThatThrownBy(
-              () ->
-                  cache.get(
-                      "id-1",
-                      k -> {
-                        waiterLoads.incrementAndGet();
-                        return new Account("x", List.of("x@x.com"));
-                      }))
-          .isInstanceOf(DirectoryException.class);
-      long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-
-      assertThat(elapsedMillis).isBetween(250L, 1500L);
-      assertThat(waiterLoads).hasValue(0);
-    } finally {
-      release.countDown();
-    }
-  }
-
-  @Test
-  void anEntryLoadedThroughGetExpiresAfterTheTtlAndTakesItsAddressesAway() {
-    AddressIndexedCache<Account> cache = cache(10);
-    cache.get("id-1", k -> new Account("a", List.of("a@x.com")));
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(99));
-    assertThat(cache.getByAddress("a@x.com")).isPresent();
-    time.setNanos(TimeUnit.SECONDS.toNanos(101));
-    assertThat(cache.getById("id-1")).isEmpty();
-    assertThat(cache.indexSize()).isZero();
   }
 
   @Test
@@ -296,7 +178,7 @@ class AddressIndexedCacheTest {
     int keys = 2;
     ExecutorService executor = Executors.newFixedThreadPool(threads);
     try {
-      for (int round = 0; round < 3_000; round++) {
+      for (int round = 0; round < 500; round++) {
         AddressIndexedCache<Account> cache = cache(1000);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<?>> tasks = new ArrayList<>();

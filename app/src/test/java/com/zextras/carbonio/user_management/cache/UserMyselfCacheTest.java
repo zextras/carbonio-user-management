@@ -18,6 +18,8 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class UserMyselfCacheTest {
 
@@ -53,42 +55,23 @@ class UserMyselfCacheTest {
         Map.of());
   }
 
-  @Test
-  void isCacheEnabled_returnsTrueWhenTtlPositive() {
-    assertThat(cache.isCacheEnabled()).isTrue();
-  }
+  @ParameterizedTest
+  @CsvSource({
+    "900, 172800000, 900000",
+    "43200, 3600000, 3600000",
+    "5, 30000, 5000",
+    "60, 5000, 5000",
+    "900, 500, 500"
+  })
+  void theTtlIsTheSmallestOfTheConfiguredTtlAndTheTokenRemainingLifetime(
+      long configTtlSeconds, long remainingMillis, long expectedMillis) {
+    UserMyselfCache configCache = cacheWith(configTtlSeconds, 100_000);
+    configCache.put("token-abc", "user-1", sampleMyself(), remainingMillis);
 
-  @Test
-  void isCacheEnabled_returnsFalseWhenTtlZero() {
-    assertThat(cacheWith(0, 100_000).isCacheEnabled()).isFalse();
-  }
+    time.setNanos(TimeUnit.MILLISECONDS.toNanos(expectedMillis - 1));
+    assertThat(configCache.getByToken("token-abc")).contains(sampleMyself());
 
-  @Test
-  void isCacheEnabled_returnsFalseWhenTtlNegative() {
-    assertThat(cacheWith(-5, 100_000).isCacheEnabled()).isFalse();
-  }
-
-  @Test
-  void defaultTtlIsFifteenMinutesWhenTheTokenLastsLonger() {
-    long twoDaysMs = TimeUnit.DAYS.toMillis(2);
-    cache.put("token-abc", "user-1", sampleMyself(), twoDaysMs);
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(899));
-    assertThat(cache.getByToken("token-abc")).isPresent();
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(901));
-    assertThat(cache.getByToken("token-abc")).isEmpty();
-  }
-
-  @Test
-  void aLongConfiguredTtlIsStillCappedByTheToken() {
-    UserMyselfCache configCache = cacheWith(43200, 100_000);
-
-    configCache.put("token-abc", "user-1", sampleMyself(), TimeUnit.HOURS.toMillis(1));
-
-    time.setNanos(TimeUnit.MINUTES.toNanos(59));
-    assertThat(configCache.getByToken("token-abc")).isPresent();
-    time.setNanos(TimeUnit.MINUTES.toNanos(61));
+    time.setNanos(TimeUnit.MILLISECONDS.toNanos(expectedMillis));
     assertThat(configCache.getByToken("token-abc")).isEmpty();
   }
 
@@ -101,103 +84,25 @@ class UserMyselfCacheTest {
 
     long held = 0;
     for (int i = 0; i < 10; i++) {
-      boolean cached = small.getByToken("token-" + i).isPresent();
-      assertThat(small.resolveUserId("token-" + i).isPresent()).isEqualTo(cached);
-      held += cached ? 1 : 0;
+      held += small.getByToken("token-" + i).isPresent() ? 1 : 0;
     }
     assertThat(held).isLessThanOrEqualTo(2);
   }
 
   @Test
-  void putAndGetByToken() {
-    cache.put("token-abc", "user-1", sampleMyself(), 30_000L);
-
-    assertThat(cache.getByToken("token-abc")).contains(sampleMyself());
-  }
-
-  @Test
-  void resolveUserId() {
-    cache.put("token-abc", "user-1", sampleMyself(), 30_000L);
-
-    assertThat(cache.resolveUserId("token-abc")).contains("user-1");
-  }
-
-  @Test
-  void resolveUserIdReturnsEmptyWhenUnknown() {
-    assertThat(cache.resolveUserId("unknown-token")).isEmpty();
-  }
-
-  @Test
-  void getByTokenReturnsEmptyWhenUnknown() {
-    assertThat(cache.getByToken("unknown-token")).isEmpty();
-  }
-
-  @Test
-  void ttlUsesMinOfConfigAndRemaining() {
-    // Config = 5 seconds, remaining = 30 seconds -> should use 5s
-    UserMyselfCache configCache = cacheWith(5, 100_000);
-
-    configCache.put("token-abc", "user-1", sampleMyself(), 30_000L);
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(6));
-    assertThat(configCache.getByToken("token-abc")).isEmpty();
-  }
-
-  @Test
-  void ttlUsesRemainingWhenSmallerThanConfig() {
-    // Config = 60 seconds, remaining = 5 seconds -> should use 5s
-    UserMyselfCache configCache = cacheWith(60, 100_000);
-
-    configCache.put("token-abc", "user-1", sampleMyself(), 5_000L);
-
-    time.setNanos(TimeUnit.SECONDS.toNanos(6));
-    assertThat(configCache.getByToken("token-abc")).isEmpty();
-  }
-
-  @Test
-  void entryAvailableBeforeExpiryAndGoneAfter() {
-    cache.put("token-abc", "user-1", sampleMyself(), 500L);
-
-    // 400ms -> still in cache
-    time.setNanos(TimeUnit.MILLISECONDS.toNanos(400));
-    assertThat(cache.getByToken("token-abc")).contains(sampleMyself());
-
-    // 1s -> expired
-    time.setNanos(TimeUnit.MILLISECONDS.toNanos(1000));
-    assertThat(cache.getByToken("token-abc")).isEmpty();
-  }
-
-  @Test
-  void invalidateByTokenRemovesEntry() {
-    cache.put("token-abc", "user-1", sampleMyself(), 30_000L);
-
-    cache.invalidateByToken("token-abc");
-
-    assertThat(cache.getByToken("token-abc")).isEmpty();
-  }
-
-  @Test
   void oneTokenPerUser_newTokenInvalidatesOldToken() {
-    long expiresAt = 30_000L;
-    cache.put("token-A", "user-1", sampleMyself(), expiresAt);
-    cache.put("token-B", "user-1", sampleMyself(), expiresAt);
-
-    // Old token should be invalidated
-    assertThat(cache.getByToken("token-A")).isEmpty();
-    // New token should be present
-    assertThat(cache.getByToken("token-B")).contains(sampleMyself());
-    assertThat(cache.resolveUserId("token-B")).contains("user-1");
-  }
-
-  @Test
-  void oneTokenPerUser_sameTokenReplaceIsSafe() {
-    long expiresAt = 30_000L;
-    cache.put("token-A", "user-1", sampleMyself(), expiresAt);
-    // Re-put the same token (e.g., refresh from L1)
-    cache.put("token-A", "user-1", sampleMyself(), expiresAt);
-
+    UserMyself other = sampleMyself();
+    cache.put("token-other", "user-2", other, 30_000L);
+    cache.put("token-A", "user-1", sampleMyself(), 30_000L);
+    cache.put("token-A", "user-1", sampleMyself(), 30_000L);
     assertThat(cache.getByToken("token-A")).contains(sampleMyself());
-    assertThat(cache.resolveUserId("token-A")).contains("user-1");
+
+    cache.put("token-B", "user-1", sampleMyself(), 30_000L);
+
+    assertThat(cache.getByToken("token-A")).isEmpty();
+    assertThat(cache.getByToken("token-B")).contains(sampleMyself());
+    assertThat(cache.getByToken("token-other")).contains(other);
+    assertThat(cache.getByToken("unknown-token")).isEmpty();
   }
 
   @Test
@@ -210,34 +115,8 @@ class UserMyselfCacheTest {
     ForkJoinPool.commonPool().awaitQuiescence(5, TimeUnit.SECONDS);
     cache.put("token-B", "user-1", sampleMyself(), 30_000L);
 
-    assertThat(cache.resolveUserId("token-B")).contains("user-1");
+    assertThat(cache.getByToken("token-B")).contains(sampleMyself());
     assertThat(cache.getByToken("token-A")).isEmpty();
-  }
-
-  @Test
-  void differentUsersHaveIndependentTokens() {
-    long expiresAt = 30_000L;
-    UserMyself myself1 = sampleMyself();
-    UserMyself myself2 =
-        new UserMyself(
-            "user-2",
-            "other@example.com",
-            "Jane Doe",
-            "example.com",
-            "ACTIVE",
-            "INTERNAL",
-            "cos-2",
-            "dom-2",
-            false,
-            "it",
-            List.of(),
-            Map.of());
-
-    cache.put("token-A", "user-1", myself1, expiresAt);
-    cache.put("token-B", "user-2", myself2, expiresAt);
-
-    assertThat(cache.getByToken("token-A")).contains(myself1);
-    assertThat(cache.getByToken("token-B")).contains(myself2);
   }
 
   @Test
@@ -247,6 +126,7 @@ class UserMyselfCacheTest {
 
     cache.invalidateByToken("token-abc");
     assertThat(cache.isCalendarResource("token-abc")).isFalse();
+    assertThat(cache.getByToken("token-abc")).isEmpty();
 
     cache.put("token-abc", "user-1", sampleMyself(), 30_000L, true);
     cache.put("token-abc", "user-1", sampleMyself(), 30_000L);

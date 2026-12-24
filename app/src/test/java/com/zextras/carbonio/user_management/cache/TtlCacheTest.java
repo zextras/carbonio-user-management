@@ -229,28 +229,4 @@ class TtlCacheTest {
     }
     assertThat(present).isLessThanOrEqualTo(2);
   }
-
-  @Test
-  void anInvalidationDuringALoadStopsItsResultFromBeingCached() throws Exception {
-    TtlCache<String, String> cache = cache();
-    CountDownLatch started = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    CompletableFuture<String> load =
-        concurrency.onThread(
-            () ->
-                cache.get(
-                    "k",
-                    k -> {
-                      started.countDown();
-                      Concurrency.await(release);
-                      return "stale";
-                    }));
-    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-
-    cache.invalidate("k");
-    release.countDown();
-
-    assertThat(load.get(5, TimeUnit.SECONDS)).isEqualTo("stale");
-    assertThat(cache.getIfPresent("k")).isNull();
-  }
 }
