@@ -32,7 +32,7 @@ app/src/main/java/com/zextras/carbonio/user_management/
   ldap/CachedDirectory.java          — cached COS, domain, server, global config; address fixup
   ldap/CompactAccount.java           — immutable compact form of an account entry (what the account cache holds)
   ldap/AccountResolver.java          — account name (port of mailbox LdapDIT.dnToEmail), domain and COS per request
-  ldap/UserMapper.java               — effective COS, locale, features, capabilities as mailbox computes them
+  ldap/UserMapper.java               — effective COS, locale (chain ending in the JVM default locale like mailbox, not a fixed "en"), features, capabilities as mailbox computes them
   auth/AuthTokenVerifier.java        — local ZM_AUTH_TOKEN verification
   rest/UserResource.java             — REST endpoint (myself's token is the `ZM_AUTH_TOKEN` header, `@HeaderParam`)
   ldap/LdapConnectionPoolProducer.java — LDAP pool (timeouts, StartTLS)

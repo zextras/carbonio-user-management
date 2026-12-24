@@ -213,7 +213,7 @@ final class LegacyEntryMapper {
         return UserMapper.toLocale(value).toString();
       }
     }
-    return Locale.ENGLISH.toString();
+    return Locale.getDefault().toString();
   }
 
   private static void putSingleValued(Entry entry, Map<String, String> values) {

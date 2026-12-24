@@ -115,7 +115,7 @@ public final class UserMapper {
                 .orElse(null),
             account.config().getAttributeValue(ZimbraAttributes.LOCALE));
     if (value == null) {
-      return Locale.ENGLISH.toString();
+      return Locale.getDefault().toString();
     }
     return toLocale(value).toString();
   }
