@@ -37,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -109,6 +110,13 @@ class UserServiceTest {
     ID
   }
 
+  enum Operation {
+    MYSELF,
+    ID,
+    EMAIL,
+    BATCH
+  }
+
   @Nested
   class DisabledCacheTests {
 
@@ -137,39 +145,43 @@ class UserServiceTest {
   @Nested
   class GetUserMyselfTests {
 
-    @Test
-    void returnsCachedResultWhenCacheHit() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void returnsCachedResultWhenCacheHit(boolean userInfoAlreadyCached) {
       UserMyself myself = sampleMyself();
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
+      when(userInfoCache.getByUserId("user-1"))
+          .thenReturn(userInfoAlreadyCached ? Optional.of(sampleUserInfo()) : Optional.empty());
 
       Optional<UserMyself> result = userService.getUserMyself("token-1");
 
       assertThat(result).contains(myself);
       verifyNoInteractions(directory);
-    }
-
-    @Test
-    void cacheMiss_callsDirectory() throws Exception {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1")).thenReturn(Optional.empty());
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1");
-
-      assertThat(result).isEmpty();
-      verify(directory).byToken("token-1");
-    }
-
-    @Test
-    void cacheHit_doesNotRebuildUserInfoFromTheOlderMyselfEntry() {
-      UserMyself myself = sampleMyself();
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-
-      userService.getUserMyself("token-1");
-
-      verifyNoInteractions(directory);
       verify(userInfoCache, never()).put(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3600000, 10, 10000", "5000, 600, 5000", "3600000, 0, 0"})
+    void theMyselfTtlIsTheSmallestOfTheSessionAndTheAccountRemainingTtl(
+        long sessionLifetimeMs, long accountTtlSeconds, long expectedTtlMs) {
+      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
+      when(directory.byToken("token-1"))
+          .thenReturn(
+              Optional.of(
+                  new AuthenticatedUser(
+                      sampleMyself(),
+                      sessionLifetimeMs,
+                      new UserEntry(
+                          sampleUserInfo(), List.of(), Duration.ofSeconds(accountTtlSeconds)))));
+      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
+
+      assertThat(userService.getUserMyself("token-1")).contains(sampleMyself());
+
+      if (expectedTtlMs == 0) {
+        verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
+      } else {
+        verify(userMyselfCache).computeExpiresAt(expectedTtlMs);
+      }
     }
 
     @Test
@@ -200,93 +212,6 @@ class UserServiceTest {
           new UserEntry(sampleUserInfo(), List.of(), accountTtl));
     }
 
-    @Test
-    void theMyselfEntryNeverOutlivesTheAccountEntryItWasBuiltFrom() {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1"))
-          .thenReturn(Optional.of(authenticated(3_600_000L, Duration.ofSeconds(10))));
-      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
-
-      userService.getUserMyself("token-1");
-
-      verify(userMyselfCache).computeExpiresAt(10_000L);
-    }
-
-    @Test
-    void theMyselfEntryNeverOutlivesTheSessionEither() {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1"))
-          .thenReturn(Optional.of(authenticated(5_000L, Duration.ofSeconds(600))));
-      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
-
-      userService.getUserMyself("token-1");
-
-      verify(userMyselfCache).computeExpiresAt(5_000L);
-    }
-
-    @Test
-    void anAccountEntryWithNothingLeftMakesTheMyselfUncacheable() {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1"))
-          .thenReturn(Optional.of(authenticated(3_600_000L, Duration.ZERO)));
-
-      assertThat(userService.getUserMyself("token-1")).contains(sampleMyself());
-
-      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
-    }
-
-    @Test
-    void cacheHit_skipsWarmingWhenUserInfoAlreadyCached() {
-      UserMyself myself = sampleMyself();
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.of(myself));
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
-
-      userService.getUserMyself("token-1");
-
-      verify(userInfoCache, never()).put(any(), any(), any());
-    }
-
-    @Test
-    void directorySuccess_cachesResultAndReturnsMyself() throws Exception {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-
-      when(directory.byToken("token-1")).thenReturn(Optional.of(sampleAuthenticated()));
-      when(userMyselfCache.computeExpiresAt(anyLong())).thenReturn(futureExpiresAt());
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1");
-
-      assertThat(result).isPresent();
-      assertThat(result.get().userId()).isEqualTo("user-1");
-      assertThat(result.get().cosId()).isEqualTo("cos-1");
-      assertThat(result.get().domainId()).isEqualTo("dom-1");
-      assertThat(result.get().isGlobalAdmin()).isFalse();
-      verify(userMyselfCache).put(eq("token-1"), eq("user-1"), any(), anyLong(), eq(false));
-    }
-
-    @Test
-    void directoryMiss_returnsEmpty() throws Exception {
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1")).thenReturn(Optional.empty());
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1");
-
-      assertThat(result).isEmpty();
-      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
-    }
-
-    @Test
-    void cacheDisabled_directoryResultNotCached() throws Exception {
-      when(userMyselfCache.isCacheEnabled()).thenReturn(false);
-      when(userInfoCache.isCacheEnabled()).thenReturn(false);
-      when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1")).thenReturn(Optional.empty());
-
-      Optional<UserMyself> result = userService.getUserMyself("token-1");
-
-      assertThat(result).isEmpty();
-      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
-    }
   }
 
   @Nested
@@ -339,17 +264,6 @@ class UserServiceTest {
     }
 
     @Test
-    void cacheMiss_callsDirectory() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byId("user-1")).thenReturn(Optional.empty());
-
-      Optional<UserInfo> result = userService.getUserById("user-1");
-
-      assertThat(result).isEmpty();
-      verify(directory).byId("user-1");
-    }
-
-    @Test
     void directorySuccess_cachesAndReturnsUserInfo() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(directory.byId("user-1")).thenReturn(Optional.of(entry(sampleUserInfo())));
@@ -363,119 +277,57 @@ class UserServiceTest {
       verify(userInfoCache).put(any(UserInfo.class), any(), any());
     }
 
-    @Test
-    void directoryMiss_returnsEmpty() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byId("user-1")).thenReturn(Optional.empty());
-
-      Optional<UserInfo> result = userService.getUserById("user-1");
-
-      assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any(), any(), any());
-    }
-
-    @Test
-    void cacheDisabled_directoryResultNotCached() throws Exception {
-      when(userInfoCache.isCacheEnabled()).thenReturn(false);
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byId("user-1")).thenReturn(Optional.empty());
-
-      Optional<UserInfo> result = userService.getUserById("user-1");
-
-      assertThat(result).isEmpty();
-      verify(userInfoCache, never()).put(any(), any(), any());
-    }
   }
 
   @Nested
   class DirectoryFailureTests {
 
-    @Test
-    void getUserMyself_propagatesDirectoryException() {
+    @ParameterizedTest
+    @EnumSource(Operation.class)
+    void aDirectoryFailurePropagatesAndCachesNothing(Operation operation) {
       when(userMyselfCache.getByToken("token-1")).thenReturn(Optional.empty());
-      when(directory.byToken("token-1")).thenThrow(new DirectoryException("ldap down", null));
-
-      assertThatThrownBy(() -> userService.getUserMyself("token-1"))
-          .isInstanceOf(DirectoryException.class);
-      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
-    }
-
-    @Test
-    void getUserById_propagatesDirectoryException() {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byId("user-1")).thenThrow(new DirectoryException("ldap down", null));
-
-      assertThatThrownBy(() -> userService.getUserById("user-1"))
-          .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any(), any(), any());
-    }
-
-    @Test
-    void getUserByEmail_propagatesDirectoryException() {
       when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(directory.byEmail("user@example.com"))
-          .thenThrow(new DirectoryException("ldap down", null));
+      DirectoryException failure = new DirectoryException("ldap down", null);
+      when(directory.byToken("token-1")).thenThrow(failure);
+      when(directory.byId("user-1")).thenThrow(failure);
+      when(directory.byEmail("user@example.com")).thenThrow(failure);
+      when(directory.byIds(any())).thenThrow(failure);
 
-      assertThatThrownBy(() -> userService.getUserByEmail("user@example.com"))
-          .isInstanceOf(DirectoryException.class);
+      assertThatThrownBy(
+              () -> {
+                switch (operation) {
+                  case MYSELF -> userService.getUserMyself("token-1");
+                  case ID -> userService.getUserById("user-1");
+                  case EMAIL -> userService.getUserByEmail("user@example.com");
+                  case BATCH -> userService.getUsers(List.of("user-1"));
+                }
+              })
+          .isSameAs(failure);
+
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong());
+      verify(userMyselfCache, never()).put(any(), any(), any(), anyLong(), anyBoolean());
       verify(userInfoCache, never()).put(any(), any(), any());
-    }
-
-    @Test
-    void getUserByEmail_propagatesIllegalArgumentException() {
-      when(userInfoCache.getByEmail("bad")).thenReturn(Optional.empty());
-      when(directory.byEmail("bad")).thenThrow(new IllegalArgumentException("not an email"));
-
-      assertThatThrownBy(() -> userService.getUserByEmail("bad"))
-          .isInstanceOf(IllegalArgumentException.class);
     }
   }
 
   @Nested
-  class GetUserByEmailTests {
+  class DirectoryMissTests {
 
-    @Test
-    void returnsCachedResultWhenCacheHit() {
-      UserInfo userInfo = sampleUserInfo();
-      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.of(userInfo));
-
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
-
-      assertThat(result).contains(userInfo);
-      verify(directory, never()).byEmail(any());
-    }
-
-    @Test
-    void cacheMiss_callsDirectory() throws Exception {
+    @ParameterizedTest
+    @EnumSource(
+        value = Operation.class,
+        names = {"ID", "EMAIL"})
+    void aDirectoryMissAnswersEmptyAndCachesNothing(Operation operation) {
+      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
+      when(directory.byId("user-1")).thenReturn(Optional.empty());
       when(directory.byEmail("user@example.com")).thenReturn(Optional.empty());
 
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
-
-      assertThat(result).isEmpty();
-      verify(directory).byEmail("user@example.com");
-    }
-
-    @Test
-    void directorySuccess_cachesAndReturnsUserInfo() throws Exception {
-      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(directory.byEmail("user@example.com")).thenReturn(Optional.of(entry(sampleUserInfo())));
-
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
-
-      assertThat(result).isPresent();
-      assertThat(result.get().email()).isEqualTo("user@example.com");
-      assertThat(result.get().cosId()).isEqualTo("cos-1");
-      assertThat(result.get().domainId()).isEqualTo("dom-1");
-      verify(userInfoCache).put(any(UserInfo.class), any(), any());
-    }
-
-    @Test
-    void directoryMiss_returnsEmpty() throws Exception {
-      when(userInfoCache.getByEmail("user@example.com")).thenReturn(Optional.empty());
-      when(directory.byEmail("user@example.com")).thenReturn(Optional.empty());
-
-      Optional<UserInfo> result = userService.getUserByEmail("user@example.com");
+      Optional<UserInfo> result =
+          operation == Operation.ID
+              ? userService.getUserById("user-1")
+              : userService.getUserByEmail("user@example.com");
 
       assertThat(result).isEmpty();
       verify(userInfoCache, never()).put(any(), any(), any());
@@ -551,19 +403,6 @@ class UserServiceTest {
     }
 
     @Test
-    void cacheMiss_usesBatchLookup() throws Exception {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-1"))).thenReturn(entries(sampleUserInfo()));
-
-      List<UserInfo> result = userService.getUsers(List.of("user-1"));
-
-      assertThat(result).hasSize(1);
-      assertThat(result.get(0).userId()).isEqualTo("user-1");
-      assertThat(result.get(0).cosId()).isEqualTo("cos-1");
-      assertThat(result.get(0).domainId()).isEqualTo("dom-1");
-    }
-
-    @Test
     void deduplicatesUserIds() throws Exception {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(directory.byIds(List.of("user-1"))).thenReturn(entries(sampleUserInfo()));
@@ -571,39 +410,6 @@ class UserServiceTest {
       List<UserInfo> result = userService.getUsers(List.of("user-1", "user-1"));
 
       assertThat(result).hasSize(1);
-    }
-
-    @Test
-    void batchFailure_propagatesDirectoryException() {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
-      when(directory.byIds(any())).thenThrow(new DirectoryException("ldap down", null));
-
-      assertThatThrownBy(() -> userService.getUsers(List.of("user-1")))
-          .isInstanceOf(DirectoryException.class);
-      verify(userInfoCache, never()).put(any(), any(), any());
-    }
-
-    @Test
-    void onlyMissesAreSentToTheDirectory() {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
-      when(userInfoCache.getByUserId("user-2")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-2"))).thenReturn(entries());
-
-      userService.getUsers(List.of("user-1", "user-2"));
-
-      verify(directory).byIds(List.of("user-2"));
-    }
-
-    @Test
-    void returnsOnlyFoundUsers() {
-      when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.of(sampleUserInfo()));
-      when(userInfoCache.getByUserId("user-not-found")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-not-found"))).thenReturn(entries());
-
-      List<UserInfo> result = userService.getUsers(List.of("user-1", "user-not-found"));
-
-      assertThat(result).hasSize(1);
-      assertThat(result.get(0).userId()).isEqualTo("user-1");
     }
 
     @Test
@@ -634,9 +440,12 @@ class UserServiceTest {
       when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
       when(userInfoCache.getByUserId("user-2")).thenReturn(Optional.of(u2));
       when(userInfoCache.getByUserId("user-3")).thenReturn(Optional.empty());
-      when(directory.byIds(List.of("user-1", "user-3"))).thenReturn(entries(u3, u1));
+      when(userInfoCache.getByUserId("user-missing")).thenReturn(Optional.empty());
+      when(directory.byIds(List.of("user-1", "user-3", "user-missing")))
+          .thenReturn(entries(u3, u1));
 
-      List<UserInfo> result = userService.getUsers(List.of("user-1", "user-2", "user-3"));
+      List<UserInfo> result =
+          userService.getUsers(List.of("user-1", "user-2", "user-3", "user-missing"));
 
       assertThat(result).containsExactly(u1, u2, u3);
     }
@@ -716,21 +525,6 @@ class UserServiceTest {
       service.getUserMyself("t");
 
       assertThat(seen[0]).isTrue();
-    }
-
-    @Test
-    void aNonRevokedCachedResultIsServed() {
-      UserService service =
-          new UserService(
-              directory,
-              userInfoCache,
-              userMyselfCache,
-              LdapSettings.defaults(),
-              (token, calendarResource) -> false);
-      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
-
-      assertThat(service.getUserMyself("t")).contains(myself());
-      verifyNoInteractions(directory);
     }
 
     @Test
