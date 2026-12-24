@@ -5,11 +5,12 @@ import com.unboundid.ldap.sdk.SearchRequest;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public final class CountingLdap {
 
-  private final List<String> reads = new ArrayList<>();
+  private final List<String> reads = Collections.synchronizedList(new ArrayList<>());
   private final LDAPInterface proxy;
 
   public CountingLdap(LDAPInterface delegate) {
@@ -41,7 +42,9 @@ public final class CountingLdap {
   }
 
   public long reads(String fragment) {
-    return reads.stream().filter(r -> r.contains(fragment)).count();
+    synchronized (reads) {
+      return reads.stream().filter(r -> r.contains(fragment)).count();
+    }
   }
 
   public void reset() {

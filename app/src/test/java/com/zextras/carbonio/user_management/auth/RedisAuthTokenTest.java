@@ -284,8 +284,16 @@ class RedisAuthTokenTest {
     assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isTrue();
   }
 
+  private void awaitBackgroundConfigReload() throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (cachedDirectory.cachedConfig().isEmpty() && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    Thread.sleep(100);
+  }
+
   @Test
-  void aCachedResultCheckNeverReadsTheDirectoryWhenTheConfigAndTheAccountExpired()
+  void aCachedResultCheckReadsOnlyTheConfigInTheBackgroundWhenTheConfigAndTheAccountExpired()
       throws Exception {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
@@ -295,12 +303,13 @@ class RedisAuthTokenTest {
     masterCounting.reset();
 
     assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isFalse();
-    assertThat(counting.reads()).isEmpty();
+    awaitBackgroundConfigReload();
+    assertThat(counting.reads()).containsExactly("cn=config,cn=zimbra");
     assertThat(masterCounting.reads()).isEmpty();
   }
 
   @Test
-  void aCachedResultCheckNeverReadsTheDirectoryWhenOnlyTheConfigExpired() throws Exception {
+  void aCachedResultCheckReadsOnlyTheConfigInTheBackgroundWhenOnlyTheConfigExpired() throws Exception {
     backend(redisUrl());
     register(REDIS_ONLY_TOKEN_ID);
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
@@ -311,7 +320,8 @@ class RedisAuthTokenTest {
     masterCounting.reset();
 
     assertThat(verifier.isRevoked(token(REDIS_ONLY_TOKEN_ID), false)).isFalse();
-    assertThat(counting.reads()).isEmpty();
+    awaitBackgroundConfigReload();
+    assertThat(counting.reads()).containsExactly("cn=config,cn=zimbra");
     assertThat(masterCounting.reads()).isEmpty();
   }
 
