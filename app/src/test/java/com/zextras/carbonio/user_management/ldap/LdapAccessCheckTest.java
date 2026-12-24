@@ -6,11 +6,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
+import com.unboundid.ldap.listener.InMemoryListenerConfig;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.SimpleBindRequest;
 import com.unboundid.ldap.sdk.SingleServerSet;
+import com.zextras.carbonio.user_management.logging.LogCapture;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -213,25 +217,85 @@ class LdapAccessCheckTest {
   }
 
   @Test
-  void anUnreachableMasterFailsWithTheReadThatFailed() throws Exception {
+  void anUnreachableMasterLogsOneErrorAndLetsStartupContinue() throws Exception {
     readableMain();
-    LDAPConnectionPool unreachable =
-        new LDAPConnectionPool(
-            new SingleServerSet("127.0.0.1", freePort()),
-            new SimpleBindRequest(USER_MANAGEMENT_DN, PASSWORD),
-            0,
-            1,
-            1,
-            null,
-            false);
+    LDAPConnectionPool unreachable = unreachableMaster(freePort());
 
-    assertThatThrownBy(
-            () ->
-                new LdapAccessCheck(pool(server, PASSWORD), unreachable, USER_MANAGEMENT_DN)
-                    .verify())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageStartingWith(
-            "Cannot read cn=config,cn=zimbra from LDAP master as " + USER_MANAGEMENT_DN + ": ");
+    try (LogCapture logs = new LogCapture()) {
+      assertThatCode(
+              () ->
+                  new LdapAccessCheck(pool(server, PASSWORD), unreachable, USER_MANAGEMENT_DN)
+                      .verify())
+          .doesNotThrowAnyException();
+
+      List<String> errors = logs.lines().stream().filter(l -> l.startsWith("ERROR")).toList();
+      assertThat(errors).hasSize(1);
+      assertThat(errors.getFirst())
+          .contains("LDAP master is unreachable at startup")
+          .contains("starting on ldap_url")
+          .contains("424");
+    }
+  }
+
+  @Test
+  void aMasterThatStartsAnsweringAfterStartupServesReloadsWithoutRestart() throws Exception {
+    readableMain();
+    int masterPort = freePort();
+    LDAPConnectionPool master = unreachableMaster(masterPort);
+    LdapAccessCheck check = new LdapAccessCheck(pool(server, PASSWORD), master, USER_MANAGEMENT_DN);
+    check.verify();
+    LdapDirectory directory = new LdapDirectory(pool(server, PASSWORD), master, "cn=zimbra");
+    assertThatThrownBy(() -> directory.accountByIdFromMaster("id-1"))
+        .isInstanceOf(DirectoryException.class);
+
+    InMemoryDirectoryServer late = startMasterOn(masterPort);
+    try {
+      assertThat(directory.accountByIdFromMaster("id-1")).isPresent();
+      assertThatCode(check::verify).doesNotThrowAnyException();
+    } finally {
+      late.shutDown(true);
+      master.close();
+    }
+  }
+
+  private static LDAPConnectionPool unreachableMaster(int port) throws Exception {
+    return LdapConnectionPoolProducer.newPool(
+        "ldap://127.0.0.1:" + port,
+        USER_MANAGEMENT_DN,
+        PASSWORD,
+        false,
+        1,
+        new LdapSettings(1, 300, 300, 300));
+  }
+
+  private static InMemoryDirectoryServer startMasterOn(int port) throws Exception {
+    InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig("cn=zimbra");
+    config.setSchema(null);
+    config.addAdditionalBindCredentials(USER_MANAGEMENT_DN, PASSWORD);
+    config.setListenerConfigs(
+        InMemoryListenerConfig.createLDAPConfig(
+            "master", InetAddress.getLoopbackAddress(), port, null));
+    InMemoryDirectoryServer late = new InMemoryDirectoryServer(config);
+    late.startListening();
+    late.add("dn: cn=zimbra", "objectClass: organizationalRole", "cn: zimbra");
+    late.add("dn: cn=cos,cn=zimbra", "objectClass: organizationalRole", "cn: cos");
+    late.add(
+        "dn: cn=config,cn=zimbra",
+        "objectClass: zimbraGlobalConfig",
+        "cn: config",
+        "zimbraAuthTokenKey: 0:0123456789abcdef");
+    late.add(
+        "dn: cn=default,cn=cos,cn=zimbra",
+        "objectClass: zimbraCOS",
+        "cn: default",
+        "zimbraId: e00428a1-0c00-11d9-836a-000d93afea2a");
+    late.add(
+        "dn: uid=one,cn=zimbra",
+        "objectClass: zimbraAccount",
+        "uid: one",
+        "zimbraId: id-1",
+        "zimbraMailDeliveryAddress: one@example.com");
+    return late;
   }
 
   @Test

@@ -58,13 +58,27 @@ public class LdapAccessCheck {
   }
 
   public void verify() {
-    verify(new Source(ldap, "LDAP", "the LDAP server"));
+    verify(new Source(ldap, "LDAP", "the LDAP server", false));
     if (master != ldap) {
-      verify(new Source(master, "LDAP master", "the LDAP master"));
+      try {
+        verify(new Source(master, "LDAP master", "the LDAP master", true));
+      } catch (MasterUnreachableException e) {
+        logger.error(
+            "The LDAP master is unreachable at startup ({}): starting on ldap_url, registration"
+                + " reloads fail with 424 until the master answers",
+            ((LDAPException) e.getCause()).getResultCode().getName());
+      }
     }
   }
 
-  private record Source(LDAPInterface ldap, String name, String subject) {}
+  private record Source(LDAPInterface ldap, String name, String subject, boolean mayBeDown) {}
+
+  // mailbox starts on the replica when the master is down (UBIDLdapPoolConfig), but never retries it
+  private static final class MasterUnreachableException extends RuntimeException {
+    MasterUnreachableException(LDAPException cause) {
+      super(cause);
+    }
+  }
 
   private void verify(Source source) {
     requireReadable(source, LdapDirectory.CONFIG_DN, ZimbraAttributes.AUTH_TOKEN_KEY);
@@ -83,6 +97,11 @@ public class LdapAccessCheck {
                 + bindDn
                 + ": run /usr/libexec/carbonio-user-management/ldap-credentials as root",
             e);
+      }
+      if (source.mayBeDown()
+          && (ConnectionLossHealthCheck.isLost(e.getResultCode())
+              || e.getResultCode() == ResultCode.TIMEOUT)) {
+        throw new MasterUnreachableException(e);
       }
       throw new IllegalStateException(
           "Cannot read " + dn + " from " + source.name() + " as " + bindDn + ": " + e.getMessage(),
