@@ -18,6 +18,10 @@ public class ConnectionLossHealthCheck extends LDAPConnectionPoolHealthCheck {
           ResultCode.ENCODING_ERROR,
           ResultCode.PROTOCOL_ERROR);
 
+  static boolean isLost(ResultCode code) {
+    return LOST.contains(code);
+  }
+
   private final GetEntryLDAPConnectionPoolHealthCheck rootDseCheck;
   private final long maxResponseTimeMillis;
 
@@ -40,7 +44,7 @@ public class ConnectionLossHealthCheck extends LDAPConnectionPoolHealthCheck {
   @Override
   public void ensureConnectionValidAfterException(
       LDAPConnection connection, LDAPException exception) throws LDAPException {
-    if (LOST.contains(exception.getResultCode())) {
+    if (isLost(exception.getResultCode())) {
       throw exception;
     }
   }

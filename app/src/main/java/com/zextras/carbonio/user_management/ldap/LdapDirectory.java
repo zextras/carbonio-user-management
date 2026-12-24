@@ -2,6 +2,7 @@ package com.zextras.carbonio.user_management.ldap;
 
 import com.unboundid.ldap.sdk.Entry;
 import com.unboundid.ldap.sdk.Filter;
+import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.LDAPInterface;
@@ -218,7 +219,8 @@ public class LdapDirectory {
 
   private Optional<Entry> entryByDn(String dn, List<String> attributes) {
     try {
-      return Optional.ofNullable(ldap.getEntry(dn, attributes.toArray(String[]::new)));
+      return Optional.ofNullable(
+          execute(ldap, source -> source.getEntry(dn, attributes.toArray(String[]::new))));
     } catch (LDAPException e) {
       throw failure("LDAP read failed for " + dn, e);
     }
@@ -243,7 +245,9 @@ public class LdapDirectory {
       SearchRequest request =
           new SearchRequest(baseDn, SearchScope.SUB, filter, attributes.toArray(String[]::new));
       request.setSizeLimit(sizeLimit);
-      return source.search(request).getSearchEntries().stream().map(Entry.class::cast).toList();
+      return execute(source, connection -> connection.search(request)).getSearchEntries().stream()
+          .map(Entry.class::cast)
+          .toList();
     } catch (LDAPSearchException e) {
       if (e.getResultCode() == ResultCode.SIZE_LIMIT_EXCEEDED) {
         throw new AmbiguousMatchException("More than " + sizeLimit + " entries match " + what);
@@ -251,6 +255,42 @@ public class LdapDirectory {
       throw failure("LDAP search failed: " + what, e);
     } catch (LDAPException e) {
       throw failure("LDAP search failed: " + what, e);
+    }
+  }
+
+  @FunctionalInterface
+  private interface Operation<T> {
+    T run(LDAPInterface ldap) throws LDAPException;
+  }
+
+  // like carbonio-mailbox ZLdapContext: a timed-out connection is discarded and the request is not retried
+  private static <T> T execute(LDAPInterface source, Operation<T> operation) throws LDAPException {
+    if (!(source instanceof LDAPConnectionPool pool)) {
+      return operation.run(source);
+    }
+    LDAPConnection connection = pool.getConnection();
+    boolean retried = false;
+    while (true) {
+      try {
+        T result = operation.run(connection);
+        pool.releaseConnection(connection);
+        return result;
+      } catch (LDAPException e) {
+        ResultCode code = e.getResultCode();
+        if (ConnectionLossHealthCheck.isLost(code) && !retried) {
+          retried = true;
+          connection = pool.replaceDefunctConnection(connection);
+        } else if (code == ResultCode.TIMEOUT || ConnectionLossHealthCheck.isLost(code)) {
+          pool.releaseDefunctConnection(connection);
+          throw e;
+        } else {
+          pool.releaseConnection(connection);
+          throw e;
+        }
+      } catch (RuntimeException | Error e) {
+        pool.releaseDefunctConnection(connection);
+        throw e;
+      }
     }
   }
 
