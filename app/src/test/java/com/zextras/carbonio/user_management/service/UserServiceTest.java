@@ -613,4 +613,60 @@ class UserServiceTest {
       verifyNoInteractions(directory);
     }
   }
+
+  @Nested
+  class RevocationTests {
+
+    private UserMyself myself() {
+      return sampleMyself();
+    }
+
+    @Test
+    void aRevokedCachedResultIsDroppedAndAnswersEmptyWithoutAskingTheDirectory() {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              token -> true);
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+
+      assertThat(service.getUserMyself("t")).isEmpty();
+
+      verify(userMyselfCache).invalidateByToken("t");
+      verifyNoInteractions(directory);
+    }
+
+    @Test
+    void aNonRevokedCachedResultIsServed() {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              token -> false);
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+
+      assertThat(service.getUserMyself("t")).contains(myself());
+      verifyNoInteractions(directory);
+    }
+
+    @Test
+    void anOutageOfTheRevocationCheckPropagates() {
+      UserService service =
+          new UserService(
+              directory,
+              userInfoCache,
+              userMyselfCache,
+              LdapSettings.defaults(),
+              token -> {
+                throw new DirectoryException("down", null);
+              });
+      when(userMyselfCache.getByToken("t")).thenReturn(Optional.of(myself()));
+
+      assertThatThrownBy(() -> service.getUserMyself("t")).isInstanceOf(DirectoryException.class);
+    }
+  }
 }

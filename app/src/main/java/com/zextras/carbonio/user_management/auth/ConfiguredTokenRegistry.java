@@ -17,6 +17,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -46,7 +47,7 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
 
   @Override
   public Optional<SessionAccount> authorize(SessionAccount account, AuthTokenClaims token) {
-    return run(registry -> registry.authorize(account, token));
+    return run(this::refreshed, registry -> registry.authorize(account, token));
   }
 
   @Override
@@ -56,7 +57,7 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
 
   @Override
   public boolean isRegistered(AuthTokenClaims token) {
-    return run(registry -> registry.isRegistered(token));
+    return run(this::lastKnown, registry -> registry.isRegistered(token));
   }
 
   EphemeralBackend backend() {
@@ -73,10 +74,14 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
     }
   }
 
-  private <T> T run(Function<TokenRegistry, T> operation) {
+  private TokenRegistry refreshed() {
+    return forConfig(cachedDirectory.config()).registry();
+  }
+
+  private <T> T run(Supplier<TokenRegistry> source, Function<TokenRegistry, T> operation) {
     while (true) {
       try {
-        return operation.apply(forConfig(cachedDirectory.config()).registry());
+        return operation.apply(source.get());
       } catch (RetiredException e) {
         logger.debug("The token store was replaced during the request, retrying on the new one");
       }

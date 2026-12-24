@@ -291,4 +291,20 @@ class UserResourceTest {
       assertThat(response.getStatus()).isEqualTo(200);
     }
   }
+
+  @Test
+  void aTokenStoreOutageAnswers424WithoutAnErrorLinePerRequest() {
+    when(userService.getUserMyself(anyString()))
+        .thenThrow(
+            new com.zextras.carbonio.user_management.auth.TokenStoreUnavailableException(
+                "Redis token store unavailable", null));
+
+    try (var log = new com.zextras.carbonio.user_management.logging.LogCapture()) {
+      for (int i = 0; i < 3; i++) {
+        assertThat(resource.getMyself("tok").getStatus()).isEqualTo(424);
+      }
+      assertThat(log.lines()).noneMatch(line -> line.startsWith("ERROR"));
+      assertThat(log.lines()).noneMatch(line -> line.contains("tok "));
+    }
+  }
 }
