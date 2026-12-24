@@ -259,12 +259,12 @@ public class LdapDirectory {
   }
 
   @FunctionalInterface
-  private interface Operation<T> {
+  interface Operation<T> {
     T run(LDAPInterface ldap) throws LDAPException;
   }
 
-  // like carbonio-mailbox ZLdapContext: a timed-out connection is discarded and the request is not retried
-  private static <T> T execute(LDAPInterface source, Operation<T> operation) throws LDAPException {
+  // like carbonio-mailbox ZLdapContext, but the timed-out connection is replaced at the next checkout
+  static <T> T execute(LDAPInterface source, Operation<T> operation) throws LDAPException {
     if (!(source instanceof LDAPConnectionPool pool)) {
       return operation.run(source);
     }
@@ -280,7 +280,10 @@ public class LdapDirectory {
         if (ConnectionLossHealthCheck.isLost(code) && !retried) {
           retried = true;
           connection = pool.replaceDefunctConnection(connection);
-        } else if (code == ResultCode.TIMEOUT || ConnectionLossHealthCheck.isLost(code)) {
+        } else if (code == ResultCode.TIMEOUT) {
+          pool.discardConnection(connection);
+          throw e;
+        } else if (ConnectionLossHealthCheck.isLost(code)) {
           pool.releaseDefunctConnection(connection);
           throw e;
         } else {

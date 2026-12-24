@@ -12,6 +12,7 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.interceptor.InMemoryInterceptedSearchRequest;
 import com.unboundid.ldap.listener.interceptor.InMemoryInterceptedSimpleBindRequest;
 import com.unboundid.ldap.listener.interceptor.InMemoryOperationInterceptor;
+import com.unboundid.ldap.sdk.LDAPConnection;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldap.sdk.ResultCode;
@@ -25,6 +26,7 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +42,7 @@ class LdapTimeoutDiscardTest {
   private final AtomicInteger searches = new AtomicInteger();
   private final AtomicInteger slowSearches = new AtomicInteger();
   private final AtomicInteger droppedSearches = new AtomicInteger();
+  private volatile long bindDelayMillis;
   private final List<InMemoryDirectoryServer> servers = new ArrayList<>();
   private final List<AutoCloseable> closeables = new ArrayList<>();
   private LDAPConnectionPool pool;
@@ -53,6 +56,13 @@ class LdapTimeoutDiscardTest {
           @Override
           public void processSimpleBindRequest(InMemoryInterceptedSimpleBindRequest request) {
             binds.incrementAndGet();
+            if (bindDelayMillis > 0) {
+              try {
+                Thread.sleep(bindDelayMillis);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            }
           }
 
           @Override
@@ -137,6 +147,28 @@ class LdapTimeoutDiscardTest {
     Thread.sleep(RESPONSE_TIMEOUT_MILLIS * 6);
 
     assertThat(searches.get()).isEqualTo(1);
+    assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
+  }
+
+  @Test
+  void aTimedOutCallDoesNotWaitForTheReconnectAndTheNextCheckoutReplacesIt() throws Exception {
+    LdapDirectory directory = directory(url(newServer().getListenPort()), 2);
+    bindDelayMillis = RESPONSE_TIMEOUT_MILLIS * 5;
+    slowSearches.set(1);
+
+    long start = System.nanoTime();
+    assertThatThrownBy(() -> directory.accountById("x")).isInstanceOf(DirectoryException.class);
+    long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+    assertThat(elapsedMillis).isLessThan(RESPONSE_TIMEOUT_MILLIS * 3);
+    assertThat(binds.get()).isEqualTo(2);
+
+    LDAPConnection held = pool.getConnection();
+    bindDelayMillis = 0;
+    assertThat(directory.accountById("x")).isEmpty();
+    pool.releaseConnection(held);
+
+    assertThat(binds.get()).isEqualTo(3);
     assertThat(pool.getCurrentAvailableConnections()).isEqualTo(2);
   }
 
@@ -183,12 +215,69 @@ class LdapTimeoutDiscardTest {
 
   @Test
   void anOrdinaryFailureKeepsTheConnectionAndReleasesIt() throws Exception {
+    InMemoryDirectoryServer server = newServer();
+    for (int i = 0; i < 3; i++) {
+      server.add(
+          "dn: uid=twin" + i + "," + BASE,
+          "objectClass: zimbraAccount",
+          "uid: twin" + i,
+          "zimbraId: dup");
+    }
+    LdapDirectory directory = directory(url(server.getListenPort()), 1);
+
+    assertThatThrownBy(() -> directory.accountById("dup"))
+        .isInstanceOf(AmbiguousMatchException.class);
+
+    assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
+    assertThat(binds.get()).isEqualTo(1);
+    assertThat(directory.accountById("none")).isEmpty();
+    assertThat(binds.get()).isEqualTo(1);
+    assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
+  }
+
+  @Test
+  void aRuntimeFailureReleasesTheConnectionAsDefunct() throws Exception {
     LdapDirectory directory = directory(url(newServer().getListenPort()), 1);
 
-    assertThat(directory.accountById("x")).isEmpty();
-    assertThat(directory.accountById("y")).isEmpty();
+    assertThatThrownBy(
+            () ->
+                LdapDirectory.execute(
+                    pool,
+                    connection -> {
+                      throw new IllegalStateException("boom");
+                    }))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("boom");
 
-    assertThat(binds.get()).isEqualTo(1);
+    assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
+    assertThat(directory.accountById("x")).isEmpty();
+    assertThat(binds.get()).isEqualTo(2);
+    assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
+  }
+
+  @Test
+  void aLossWhoseReplacementFailsPropagatesAndTheNextOperationRecovers() throws Exception {
+    InMemoryDirectoryServer server = newServer();
+    LdapDirectory directory = directory(url(server.getListenPort()), 1);
+    AtomicInteger runs = new AtomicInteger();
+
+    assertThatThrownBy(
+            () ->
+                LdapDirectory.execute(
+                    pool,
+                    connection -> {
+                      runs.incrementAndGet();
+                      server.shutDown(true);
+                      throw new LDAPException(ResultCode.SERVER_DOWN, "lost");
+                    }))
+        .isInstanceOfSatisfying(
+            LDAPException.class,
+            e -> assertThat(e.getResultCode()).isEqualTo(ResultCode.CONNECT_ERROR));
+    assertThat(runs.get()).isEqualTo(1);
+
+    server.startListening();
+
+    assertThat(directory.accountById("x")).isEmpty();
     assertThat(pool.getCurrentAvailableConnections()).isEqualTo(1);
   }
 
@@ -216,9 +305,14 @@ class LdapTimeoutDiscardTest {
     }
 
     int firstOk = outcomes.indexOf("ok");
-    assertThat(firstOk).as("outcomes %s", outcomes).isBetween(0, size);
+    assertThat(firstOk).as("outcomes %s", outcomes).isBetween(1, size);
     assertThat(outcomes.subList(0, firstOk)).allMatch(ResultCode.TIMEOUT.getName()::equals);
     assertThat(outcomes.subList(firstOk, outcomes.size())).allMatch("ok"::equals);
+    List<LDAPConnection> held = new ArrayList<>();
+    for (int i = 0; i < size; i++) {
+      held.add(pool.getConnection());
+    }
+    held.forEach(pool::releaseConnection);
     assertThat(pool.getCurrentAvailableConnections()).isEqualTo(size);
   }
 
