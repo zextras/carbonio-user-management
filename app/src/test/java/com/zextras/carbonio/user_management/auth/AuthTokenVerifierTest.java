@@ -160,18 +160,7 @@ class AuthTokenVerifierTest {
   }
 
   @Test
-  void rejectsATokenOfAnOlderValidityValue() {
-    Map<String, String> claims = claims();
-    claims.put("vv", "1");
-
-    assertThat(verify(token("0", KEY_HEX, claims))).isEmpty();
-  }
-
-  @Test
-  void ignoresTheValidityValueWhenDisabled() throws Exception {
-    server.modify(
-        "cn=config,cn=zimbra",
-        new Modification(ModificationType.REPLACE, "zimbraAuthTokenValidityValueEnabled", "FALSE"));
+  void acceptsARegisteredTokenWhoseValidityValueIsLowerThanTheAccountOne() {
     Map<String, String> claims = claims();
     claims.put("vv", "1");
 
@@ -265,12 +254,6 @@ class AuthTokenVerifierTest {
             tokenId + "|" + (NOW + 3_600_000) + "|carbonio"));
   }
 
-  private void setValidityValue(String value) throws Exception {
-    server.modify(
-        "uid=user," + BASE,
-        new Modification(ModificationType.REPLACE, "zimbraAuthTokenValidityValue", value));
-  }
-
   @Test
   void readsTheAccountOnceForTwoRegisteredTokensOfTheSameUser() throws Exception {
     register("67890");
@@ -327,27 +310,6 @@ class AuthTokenVerifierTest {
 
     assertThat(verify(loggedOut)).isEmpty();
     assertThat(verify(other)).isPresent();
-  }
-
-  @Test
-  void aValidityValueBumpRejectsEveryOldTokenOnceTheAccountEntryRefreshesAndAcceptsANewOne()
-      throws Exception {
-    register("67890");
-    String first = token("0", KEY_HEX, claims());
-    String second = token("0", KEY_HEX, claimsWith("67890", "2"));
-    assertThat(verify(first)).isPresent();
-    assertThat(verify(second)).isPresent();
-    setValidityValue("3");
-    register("13579");
-    String issuedAfterTheBump = token("0", KEY_HEX, claimsWith("13579", "3"));
-
-    assertThat(verify(first)).isPresent();
-    assertThat(verify(second)).isPresent();
-    nanos.addAndGet(TimeUnit.SECONDS.toNanos(901));
-
-    assertThat(verify(first)).isEmpty();
-    assertThat(verify(second)).isEmpty();
-    assertThat(verify(issuedAfterTheBump)).isPresent();
   }
 
   @Test
@@ -433,44 +395,6 @@ class AuthTokenVerifierTest {
   }
 
   @Test
-  void reloadsOnceForAHigherValidityValueAndAcceptsWhenLdapHasIt() throws Exception {
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    counting.reset();
-    setValidityValue("3");
-    String higher = token("0", KEY_HEX, claimsWith("12345", "3"));
-
-    assertThat(verify(higher)).isPresent();
-    assertThat(accountReads()).isEqualTo(1);
-    assertThat(verify(higher)).isPresent();
-    assertThat(accountReads()).isEqualTo(1);
-  }
-
-  @Test
-  void doesNotReloadAgainForTheSameHigherValueButDoesForAnEvenHigherOne() throws Exception {
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    counting.reset();
-    String higher = token("0", KEY_HEX, claimsWith("12345", "3"));
-
-    assertThat(verify(higher)).isEmpty();
-    assertThat(accountReads()).isEqualTo(1);
-    assertThat(verify(higher)).isEmpty();
-    assertThat(accountReads()).isEqualTo(1);
-
-    setValidityValue("4");
-    assertThat(verify(token("0", KEY_HEX, claimsWith("12345", "4")))).isPresent();
-    assertThat(accountReads()).isEqualTo(2);
-  }
-
-  @Test
-  void rejectsWithoutReloadWhenTheAccountValueIsHigherThanTheToken() {
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    counting.reset();
-
-    assertThat(verify(token("0", KEY_HEX, claimsWith("12345", "1")))).isEmpty();
-    assertThat(accountReads()).isZero();
-  }
-
-  @Test
   void verifyingTheSameTokenAgainReadsTheCachedAccountNotLdap() {
     String token = token("0", KEY_HEX, claims());
     assertThat(verify(token)).isPresent();
@@ -516,18 +440,6 @@ class AuthTokenVerifierTest {
 
     assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isEqualTo(1);
     assertThat(replicaAccountReads()).isZero();
-  }
-
-  @Test
-  void aHigherValidityValueIsReloadedFromTheReplicaOnly() throws Exception {
-    assertThat(verify(token("0", KEY_HEX, claims()))).isPresent();
-    setValidityValue("3");
-    counting.reset();
-
-    assertThat(verify(token("0", KEY_HEX, claimsWith("12345", "3")))).isPresent();
-
-    assertThat(replicaAccountReads()).isEqualTo(1);
-    assertThat(masterCounting.reads("zimbraId=" + ACCOUNT_ID)).isZero();
   }
 
   @Test

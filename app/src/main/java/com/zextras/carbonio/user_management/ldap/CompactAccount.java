@@ -26,8 +26,7 @@ public record CompactAccount(
     String[] settingNames,
     String[] settingValues,
     String[] addresses,
-    long[] tokenIds,
-    int validityValue) {
+    long[] tokenIds) {
 
   private static final String[] NONE = new String[0];
   private static final long[] NO_TOKENS = new long[0];
@@ -61,8 +60,7 @@ public record CompactAccount(
         names.isEmpty() ? NONE : names.toArray(String[]::new),
         values.isEmpty() ? NONE : values.toArray(String[]::new),
         addresses.isEmpty() ? NONE : addresses.toArray(String[]::new),
-        tokenIds(entry.getAttributeValues(ZimbraAttributes.AUTH_TOKENS)),
-        validityValue(entry.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE)));
+        tokenIds(entry.getAttributeValues(ZimbraAttributes.AUTH_TOKENS)));
   }
 
   public boolean isRegistered(long tokenId) {
@@ -92,14 +90,6 @@ public record CompactAccount(
     long[] sorted = Arrays.copyOf(ids, count);
     Arrays.sort(sorted);
     return count == 0 ? NO_TOKENS : sorted;
-  }
-
-  private static int validityValue(String value) {
-    try {
-      return value == null ? -1 : Integer.parseInt(value);
-    } catch (NumberFormatException e) {
-      return -1;
-    }
   }
 
   private static boolean isTrue(Entry entry, String attribute) {

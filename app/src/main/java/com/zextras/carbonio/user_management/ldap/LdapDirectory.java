@@ -33,8 +33,7 @@ public class LdapDirectory {
           ZimbraAttributes.LOCALE,
           ZimbraAttributes.PUBLIC_SERVICE_HOSTNAME,
           ZimbraAttributes.PUBLIC_SERVICE_PROTOCOL,
-          ZimbraAttributes.AUTH_TOKEN_KEY,
-          ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE_ENABLED);
+          ZimbraAttributes.AUTH_TOKEN_KEY);
   static final List<String> DOMAIN_ATTRIBUTES =
       List.of(
           ZimbraAttributes.ID,
@@ -64,8 +63,7 @@ public class LdapDirectory {
           List.of(
               ZimbraAttributes.PREF_LOCALE, ZimbraAttributes.LOCALE, ZimbraAttributes.MAIL_HOST),
           UserMapper.SETTING_ATTRIBUTES);
-  public static final List<String> ACCOUNT_TOKEN_ATTRIBUTES =
-      List.of(ZimbraAttributes.AUTH_TOKENS, ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
+  public static final List<String> ACCOUNT_TOKEN_ATTRIBUTES = List.of(ZimbraAttributes.AUTH_TOKENS);
   public static final List<String> ACCOUNT_SESSION_ATTRIBUTES =
       concat(ACCOUNT_MYSELF_ATTRIBUTES, ACCOUNT_TOKEN_ATTRIBUTES);
   public static final List<String> ACCOUNT_ATTRIBUTES =

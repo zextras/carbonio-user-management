@@ -149,15 +149,6 @@ final class LegacyEntryMapper {
     return false;
   }
 
-  int validityValue() {
-    String value = account.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE);
-    try {
-      return value == null ? -1 : Integer.parseInt(value);
-    } catch (NumberFormatException e) {
-      return -1;
-    }
-  }
-
   private Stream<String> values(String attribute) {
     String[] values = account.getAttributeValues(attribute);
     return values == null ? Stream.empty() : Stream.of(values);

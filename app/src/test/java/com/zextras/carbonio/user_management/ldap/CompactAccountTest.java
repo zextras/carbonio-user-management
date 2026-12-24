@@ -237,7 +237,7 @@ class CompactAccountTest {
   }
 
   @Test
-  void theRegistrationAndTheValidityValueFollowTheFullEntry() {
+  void theRegistrationFollowsTheFullEntry() {
     List<Integer> probes =
         List.of(11, 22, 2147483646, 5, 3, 4, 100, 7, -1, 2147483647, 0, 4200, 99999);
     for (String id : ALL) {
@@ -245,7 +245,6 @@ class CompactAccountTest {
       CompactAccount account = CompactAccount.from(entry);
       LegacyEntryMapper legacy = new LegacyEntryMapper(entry, cached);
 
-      assertThat(account.validityValue()).as(id).isEqualTo(legacy.validityValue());
       for (int probe : probes) {
         assertThat(account.isRegistered(probe))
             .as(id + " token " + probe)
@@ -259,9 +258,6 @@ class CompactAccountTest {
     assertThat(tokens.isRegistered(7)).isFalse();
     assertThat(tokens.isRegistered(5)).isFalse();
     assertThat(tokens.isRegistered(4200)).isTrue();
-    assertThat(CompactAccount.from(entry(FULL)).validityValue()).isEqualTo(7);
-    assertThat(CompactAccount.from(entry(ODD)).validityValue()).isEqualTo(-1);
-    assertThat(CompactAccount.from(entry(BARE)).validityValue()).isEqualTo(-1);
   }
 
   @Test

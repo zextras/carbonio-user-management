@@ -19,7 +19,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-// Mailbox /internal/accounts/myself checks plus the SOAP validity-value check.
+// Mailbox /internal/accounts/myself checks.
 @ApplicationScoped
 public class AuthTokenVerifier {
 
@@ -58,16 +58,11 @@ public class AuthTokenVerifier {
       return Optional.empty();
     }
     if (token.isZimbraUser() && !account.get().account().isRegistered(token.tokenId())) {
-      account = cachedDirectory.reloadSessionAccount(token.accountId(), null, true);
+      account = cachedDirectory.reloadSessionAccount(token.accountId());
       if (account.isEmpty() || !account.get().account().isRegistered(token.tokenId())) {
         logger.debug("Auth token not registered on account {}", token.accountId());
         return Optional.empty();
       }
-    }
-    account = checkValidityValue(config, token, account.get());
-    if (account.isEmpty()) {
-      logger.debug("Auth token validity value mismatch on account {}", token.accountId());
-      return Optional.empty();
     }
     return Optional.of(new VerifiedToken(account.get(), token.expiresAt(), token.anyAdmin()));
   }
@@ -145,28 +140,6 @@ public class AuthTokenVerifier {
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException("HmacSHA1 unavailable", e);
     }
-  }
-
-  private Optional<SessionAccount> checkValidityValue(
-      Entry config, AuthTokenClaims token, SessionAccount account) {
-    String enabled = config.getAttributeValue(ZimbraAttributes.AUTH_TOKEN_VALIDITY_VALUE_ENABLED);
-    if ("FALSE".equalsIgnoreCase(enabled)) {
-      return Optional.of(account);
-    }
-    int tokenValue = token.validityValue();
-    int accountValue = account.account().validityValue();
-    if (accountValue == tokenValue) {
-      return Optional.of(account);
-    }
-    Integer highestReloadedFor = account.highestValidityReloadedFor();
-    if (accountValue > tokenValue
-        || (highestReloadedFor != null && highestReloadedFor >= tokenValue)) {
-      return Optional.empty();
-    }
-    // replica, like mailbox Account.checkAuthTokenValidityValue
-    return cachedDirectory
-        .reloadSessionAccount(token.accountId(), tokenValue, false)
-        .filter(reloaded -> reloaded.account().validityValue() == tokenValue);
   }
 
   public record VerifiedToken(SessionAccount account, long expiresAt, boolean anyAdmin) {}

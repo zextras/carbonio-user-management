@@ -3,12 +3,7 @@ package com.zextras.carbonio.user_management.auth;
 import java.util.Map;
 
 record AuthTokenClaims(
-    String accountId,
-    Long expiresAt,
-    String type,
-    int tokenId,
-    int validityValue,
-    boolean anyAdmin) {
+    String accountId, Long expiresAt, String type, int tokenId, boolean anyAdmin) {
 
   static AuthTokenClaims from(Map<String, String> claims) {
     return new AuthTokenClaims(
@@ -16,7 +11,6 @@ record AuthTokenClaims(
         parseLong(claims.get("exp")),
         claims.get("type"),
         parseInt(claims.get("tid")),
-        parseInt(claims.get("vv")),
         "1".equals(claims.get("admin"))
             || "1".equals(claims.get("domain"))
             || "1".equals(claims.get("dlgadmin")));

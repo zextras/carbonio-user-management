@@ -169,7 +169,7 @@ public class CachedDirectory {
             key ->
                 directory
                     .accountById(key)
-                    .map(entry -> newSessionAccount(CompactAccount.from(entry), null))
+                    .map(entry -> newSessionAccount(CompactAccount.from(entry)))
                     .orElse(null)));
   }
 
@@ -181,7 +181,7 @@ public class CachedDirectory {
     }
     if (!missing.isEmpty()) {
       for (Entry entry : directory.accountsByIds(missing)) {
-        SessionAccount account = newSessionAccount(CompactAccount.from(entry), null);
+        SessionAccount account = newSessionAccount(CompactAccount.from(entry));
         accounts.put(account.account().id(), account);
         found.add(account);
       }
@@ -189,12 +189,11 @@ public class CachedDirectory {
     return found;
   }
 
-  public Optional<SessionAccount> reloadSessionAccount(
-      String id, Integer reloadedForValidityValue, boolean fromMaster) {
-    Optional<Entry> read =
-        fromMaster ? directory.accountByIdFromMaster(id) : directory.accountById(id);
+  public Optional<SessionAccount> reloadSessionAccount(String id) {
     Optional<SessionAccount> fresh =
-        read.map(entry -> newSessionAccount(CompactAccount.from(entry), reloadedForValidityValue));
+        directory
+            .accountByIdFromMaster(id)
+            .map(entry -> newSessionAccount(CompactAccount.from(entry)));
     if (fresh.isPresent()) {
       accounts.put(id, fresh.get());
     } else {
@@ -203,15 +202,11 @@ public class CachedDirectory {
     return fresh;
   }
 
-  public record SessionAccount(
-      CompactAccount account, Integer highestValidityReloadedFor, long expiresAtNanos) {}
+  public record SessionAccount(CompactAccount account, long expiresAtNanos) {}
 
-  private SessionAccount newSessionAccount(
-      CompactAccount account, Integer reloadedForValidityValue) {
+  private SessionAccount newSessionAccount(CompactAccount account) {
     return new SessionAccount(
-        account,
-        reloadedForValidityValue,
-        ticker.read() + TimeUnit.SECONDS.toNanos(settings.ttlSeconds()));
+        account, ticker.read() + TimeUnit.SECONDS.toNanos(settings.ttlSeconds()));
   }
 
   private static List<String> addressesOf(SessionAccount session) {
@@ -252,7 +247,7 @@ public class CachedDirectory {
         .accountByAddress(address)
         .map(
             entry -> {
-              SessionAccount account = newSessionAccount(CompactAccount.from(entry), null);
+              SessionAccount account = newSessionAccount(CompactAccount.from(entry));
               accounts.put(account.account().id(), account);
               return account;
             });

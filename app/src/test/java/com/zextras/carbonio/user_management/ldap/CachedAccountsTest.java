@@ -191,7 +191,7 @@ class CachedAccountsTest {
   void aReloadStartsAFreshTtlBecauseTheDataIsFresh() {
     directory.byId(ONE);
     now.set(TimeUnit.SECONDS.toNanos(600));
-    cached.reloadSessionAccount(ONE, null, false);
+    cached.reloadSessionAccount(ONE);
 
     assertThat(directory.byId(ONE).orElseThrow().cacheTtl()).isEqualTo(Duration.ofSeconds(900));
   }

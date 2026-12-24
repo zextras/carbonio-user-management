@@ -138,9 +138,6 @@ public final class UserManagementServiceConfig {
     public static final String LOCALE = "zimbraLocale";
     public static final String AUTH_TOKEN_KEY = "zimbraAuthTokenKey";
     public static final String AUTH_TOKENS = "zimbraAuthTokens";
-    public static final String AUTH_TOKEN_VALIDITY_VALUE = "zimbraAuthTokenValidityValue";
-    public static final String AUTH_TOKEN_VALIDITY_VALUE_ENABLED =
-        "zimbraAuthTokenValidityValueEnabled";
   }
 
   public static final class ZimbraObjectClasses {
