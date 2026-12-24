@@ -129,8 +129,7 @@ class LdapServersTest {
 
   @Test
   void aHostWithRepeatedSingleAddressKeepsItsName() {
-    ServerSet set =
-        from("ldap://ldap.example.com", host -> addresses("10.0.0.1", "10.0.0.1"));
+    ServerSet set = from("ldap://ldap.example.com", host -> addresses("10.0.0.1", "10.0.0.1"));
 
     assertThat(set).isInstanceOf(SingleServerSet.class);
     assertThat(((SingleServerSet) set).getAddress()).isEqualTo("ldap.example.com");
@@ -139,9 +138,7 @@ class LdapServersTest {
   @Test
   void aHostWithTwoAddressesFailsOverBetweenThemInDnsOrder() {
     ServerSet set =
-        from(
-            "ldap://ldap.example.com:1389",
-            host -> addresses("10.0.0.2", "10.0.0.1", "10.0.0.2"));
+        from("ldap://ldap.example.com:1389", host -> addresses("10.0.0.2", "10.0.0.1", "10.0.0.2"));
 
     assertThat(set).isInstanceOf(FailoverServerSet.class);
     ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
@@ -178,7 +175,8 @@ class LdapServersTest {
     ServerSet set =
         from(
             "ldap://a.example.com ldap://b.example.com",
-            host -> host.startsWith("a") ? addresses("10.0.0.1", "10.0.0.3") : addresses("10.0.0.2"));
+            host ->
+                host.startsWith("a") ? addresses("10.0.0.1", "10.0.0.3") : addresses("10.0.0.2"));
 
     ServerSet[] servers = ((FailoverServerSet) set).getServerSets();
     assertThat(servers).hasSize(3);

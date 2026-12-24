@@ -288,8 +288,7 @@ class LdapTimeoutDiscardTest {
     InMemoryDirectoryServer second = newServer();
     BlackHoleProxy proxy = new BlackHoleProxy(first.getListenPort());
     closeables.add(proxy);
-    LdapDirectory directory =
-        directory(url(proxy.port) + " " + url(second.getListenPort()), size);
+    LdapDirectory directory = directory(url(proxy.port) + " " + url(second.getListenPort()), size);
     assertThat(directory.accountById("x")).isEmpty();
 
     proxy.blackHole();

@@ -263,7 +263,7 @@ public class LdapDirectory {
     T run(LDAPInterface ldap) throws LDAPException;
   }
 
-  // like carbonio-mailbox ZLdapContext, but the timed-out connection is replaced at the next checkout
+  // mailbox ZLdapContext also drops a timed-out connection, but replaces it synchronously
   static <T> T execute(LDAPInterface source, Operation<T> operation) throws LDAPException {
     if (!(source instanceof LDAPConnectionPool pool)) {
       return operation.run(source);

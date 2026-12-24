@@ -73,7 +73,7 @@ public class LdapAccessCheck {
 
   private record Source(LDAPInterface ldap, String name, String subject, boolean mayBeDown) {}
 
-  // mailbox starts on the replica when the master is down (UBIDLdapPoolConfig), but never retries it
+  // mailbox UBIDLdapPoolConfig also starts on the replica, but never retries the master
   private static final class MasterUnreachableException extends RuntimeException {
     MasterUnreachableException(LDAPException cause) {
       super(cause);
