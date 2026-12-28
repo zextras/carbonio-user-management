@@ -70,7 +70,7 @@ class RedisAuthTokenTest {
         "zimbraAuthTokens: " + LDAP_ONLY_TOKEN_ID + "|" + (NOW + 3_600_000) + "|carbonio");
     counting = zimbra.counting();
     masterCounting = zimbra.master();
-    LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
+    LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap());
     Ticker ticker = time.ticker();
     cachedDirectory =
         new CachedDirectory(
@@ -411,7 +411,7 @@ class RedisAuthTokenTest {
     Ticker ticker = time.ticker();
     CachedDirectory uncached =
         new CachedDirectory(
-            new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE),
+            new LdapDirectory(counting.ldap(), masterCounting.ldap()),
             TestCacheSettings.of(0, ticker),
             ticker,
             LdapSettings.defaults());

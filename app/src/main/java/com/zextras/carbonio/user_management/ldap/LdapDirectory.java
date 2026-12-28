@@ -10,8 +10,6 @@ import com.unboundid.ldap.sdk.LDAPSearchException;
 import com.unboundid.ldap.sdk.ResultCode;
 import com.unboundid.ldap.sdk.SearchRequest;
 import com.unboundid.ldap.sdk.SearchScope;
-import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
-import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraAttributes;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ZimbraObjectClasses;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -80,24 +78,19 @@ public class LdapDirectory {
 
   private final LDAPInterface ldap;
   private final LDAPInterface master;
-  private final String baseDn;
 
   @Inject
-  public LdapDirectory(
-      LDAPConnectionPool pool,
-      @LdapMaster LDAPConnectionPool master,
-      ApplicationConfigService configService) {
-    this(pool, master, configService.get(ApplicationConfig.LDAP_BASE_DN).orElse(""));
+  public LdapDirectory(LDAPConnectionPool pool, @LdapMaster LDAPConnectionPool master) {
+    this((LDAPInterface) pool, master);
   }
 
-  public LdapDirectory(LDAPInterface ldap, String baseDn) {
-    this(ldap, ldap, baseDn);
+  public LdapDirectory(LDAPInterface ldap) {
+    this(ldap, ldap);
   }
 
-  public LdapDirectory(LDAPInterface ldap, LDAPInterface master, String baseDn) {
+  public LdapDirectory(LDAPInterface ldap, LDAPInterface master) {
     this.ldap = ldap;
     this.master = master;
-    this.baseDn = baseDn;
   }
 
   public Optional<Entry> accountById(String id) {
@@ -247,7 +240,7 @@ public class LdapDirectory {
       LDAPInterface source, Filter filter, List<String> attributes, int sizeLimit, String what) {
     try {
       SearchRequest request =
-          new SearchRequest(baseDn, SearchScope.SUB, filter, attributes.toArray(String[]::new));
+          new SearchRequest("", SearchScope.SUB, filter, attributes.toArray(String[]::new));
       request.setSizeLimit(sizeLimit);
       return execute(source, connection -> connection.search(request)).getSearchEntries().stream()
           .map(Entry.class::cast)

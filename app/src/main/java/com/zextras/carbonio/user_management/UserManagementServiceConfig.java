@@ -64,11 +64,6 @@ public final class UserManagementServiceConfig {
     public static final String LDAP_PASSWORD = "ldap-password";
 
     @ConfigKey(
-        description = "Base DN of the LDAP searches",
-        ifNotPresent = "Searches from the root DSE")
-    public static final String LDAP_BASE_DN = "ldap.base-dn";
-
-    @ConfigKey(
         description =
             "LDAP connections per instance, fixed (initial and maximum size, the pool never opens"
                 + " more); read once at startup when the pool is built, a change needs a restart;"

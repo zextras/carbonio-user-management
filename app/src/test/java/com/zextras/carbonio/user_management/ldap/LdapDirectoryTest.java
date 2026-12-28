@@ -1,6 +1,5 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -21,7 +20,7 @@ class LdapDirectoryTest {
     account("two", "id-2", "two@example.com");
     account("twin-a", "id-dup", "a@example.com");
     account("twin-b", "id-dup", "b@example.com");
-    directory = new LdapDirectory(zimbra.pool(1), BASE);
+    directory = new LdapDirectory(zimbra.pool(1));
   }
 
   private void account(String uid, String id, String address) {

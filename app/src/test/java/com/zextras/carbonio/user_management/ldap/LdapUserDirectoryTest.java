@@ -115,7 +115,7 @@ class LdapUserDirectoryTest {
         "carbonioWscMaxGroupMembers: 10",
         "carbonioWscMaxGroupMembers: 20");
 
-    directory = directoryOver(new LdapDirectory(zimbra.pool(2), BASE));
+    directory = directoryOver(new LdapDirectory(zimbra.pool(2)));
   }
 
   private static CachedDirectory cachedOver(LdapDirectory ldap) {
@@ -250,7 +250,7 @@ class LdapUserDirectoryTest {
     }
 
     private LdapDirectory countingLdap() throws Exception {
-      return new LdapDirectory(counting.ldap(), BASE);
+      return new LdapDirectory(counting.ldap());
     }
 
     @Test
@@ -267,7 +267,7 @@ class LdapUserDirectoryTest {
 
     @Test
     void readsUseOnlyTheAttributesUserManagementUses() throws Exception {
-      LdapDirectory ldap = new LdapDirectory(zimbra.pool(1), BASE);
+      LdapDirectory ldap = new LdapDirectory(zimbra.pool(1));
 
       Entry account = ldap.accountById(USER_ID).orElseThrow();
       Entry config = ldap.config();
@@ -309,7 +309,7 @@ class LdapUserDirectoryTest {
     }
 
     private LdapDirectory ldap() throws Exception {
-      return new LdapDirectory(zimbra.pool(1), BASE);
+      return new LdapDirectory(zimbra.pool(1));
     }
 
     @Test
@@ -338,18 +338,18 @@ class LdapUserDirectoryTest {
   class UnusualAccounts {
 
     private UserInfo info(Entry entry) throws Exception {
-      CachedDirectory cached = cachedOver(new LdapDirectory(zimbra.pool(1), BASE));
+      CachedDirectory cached = cachedOver(new LdapDirectory(zimbra.pool(1)));
       return UserMapper.toUserInfo(new AccountResolver(cached).resolve(CompactAccount.from(entry)));
     }
 
     private UserMyself myself(Entry entry) throws Exception {
-      CachedDirectory cached = cachedOver(new LdapDirectory(zimbra.pool(1), BASE));
+      CachedDirectory cached = cachedOver(new LdapDirectory(zimbra.pool(1)));
       return UserMapper.toUserMyself(
           new AccountResolver(cached).resolve(CompactAccount.from(entry)), cached::serverByName);
     }
 
     private Entry stored(String id) throws Exception {
-      return new LdapDirectory(zimbra.pool(1), BASE).accountById(id).orElseThrow();
+      return new LdapDirectory(zimbra.pool(1)).accountById(id).orElseThrow();
     }
 
     @Test

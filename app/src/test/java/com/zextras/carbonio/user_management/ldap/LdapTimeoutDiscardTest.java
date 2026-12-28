@@ -134,7 +134,7 @@ class LdapTimeoutDiscardTest {
             false,
             size,
             new LdapSettings(size, 300, 300, responseTimeoutMillis));
-    return new LdapDirectory(pool, BASE);
+    return new LdapDirectory(pool);
   }
 
   private static String url(int port) {

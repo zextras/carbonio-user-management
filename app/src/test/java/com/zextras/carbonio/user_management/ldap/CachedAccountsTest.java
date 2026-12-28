@@ -1,6 +1,5 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.zextras.carbonio.user_management.auth.AuthTokenVerifier;
@@ -61,7 +60,7 @@ class CachedAccountsTest {
     counting = zimbra.counting();
     cached =
         new CachedDirectory(
-            new LdapDirectory(counting.ldap(), BASE),
+            new LdapDirectory(counting.ldap()),
             TestCacheSettings.of(TTL_SECONDS, time.ticker()),
             time.ticker(),
             LdapSettings.defaults());
@@ -167,7 +166,7 @@ class CachedAccountsTest {
   private LdapUserDirectory directoryWithTtl(long ttlSeconds) {
     CachedDirectory uncached =
         new CachedDirectory(
-            new LdapDirectory(counting.ldap(), BASE),
+            new LdapDirectory(counting.ldap()),
             TestCacheSettings.of(ttlSeconds, time.ticker()),
             time.ticker(),
             LdapSettings.defaults());

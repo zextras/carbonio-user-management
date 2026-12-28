@@ -1,6 +1,5 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.testsupport.ZimbraLdap.BASE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -56,7 +55,7 @@ class CachedDirectoryTest {
 
   private CachedDirectory cache(long ttlSeconds, long maxEntries) {
     return new CachedDirectory(
-        new LdapDirectory(counting.ldap(), BASE),
+        new LdapDirectory(counting.ldap()),
         TestCacheSettings.of(ttlSeconds, maxEntries, time.ticker()),
         time.ticker(),
         LdapSettings.defaults());
@@ -184,7 +183,7 @@ class CachedDirectoryTest {
     volatile CountDownLatch release = new CountDownLatch(0);
 
     SlowConfig() {
-      super(counting.ldap(), BASE);
+      super(counting.ldap());
     }
 
     @Override
@@ -323,7 +322,7 @@ class CachedDirectoryTest {
     private final Supplier<Throwable> failure;
 
     FailingFirstConfigRead(Supplier<Throwable> failure) {
-      super(counting.ldap(), BASE);
+      super(counting.ldap());
       this.failure = failure;
     }
 

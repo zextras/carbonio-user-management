@@ -77,7 +77,7 @@ class BackgroundConfigReloadTest {
     Ticker ticker = time.ticker();
     CachedDirectory cached =
         new CachedDirectory(
-            new LdapDirectory(gate.proxy(counting.ldap()), BASE),
+            new LdapDirectory(gate.proxy(counting.ldap())),
             TestCacheSettings.of(TTL_SECONDS, ticker),
             ticker,
             LdapSettings.defaults());

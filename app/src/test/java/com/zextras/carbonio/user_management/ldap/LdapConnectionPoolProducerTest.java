@@ -41,7 +41,7 @@ class LdapConnectionPoolProducerTest {
         new LdapConnectionPoolProducer(networking, application, LdapSettings.defaults());
     LDAPConnectionPool pool = producer.ldapConnectionPool();
     try {
-      LdapDirectory directory = new LdapDirectory(pool, "dc=root");
+      LdapDirectory directory = new LdapDirectory(pool);
 
       assertThatThrownBy(() -> directory.accountById("any")).isInstanceOf(DirectoryException.class);
       assertThatThrownBy(directory::config).isInstanceOf(DirectoryException.class);

@@ -198,7 +198,7 @@ class LdapAccessCheckTest {
     LdapAccessCheck check =
         new LdapAccessCheck(pool(main, PASSWORD), unreachable, USER_MANAGEMENT_DN);
     check.verify();
-    LdapDirectory directory = new LdapDirectory(pool(main, PASSWORD), unreachable, "cn=zimbra");
+    LdapDirectory directory = new LdapDirectory(pool(main, PASSWORD), unreachable);
     assertThatThrownBy(() -> directory.accountByIdFromMaster("id-1"))
         .isInstanceOf(DirectoryException.class);
 

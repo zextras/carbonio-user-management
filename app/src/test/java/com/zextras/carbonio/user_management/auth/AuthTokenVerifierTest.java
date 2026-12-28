@@ -58,7 +58,7 @@ class AuthTokenVerifierTest {
   }
 
   private void buildVerifier(long ttlSeconds) {
-    LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap(), BASE);
+    LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap());
     Ticker ticker = time.ticker();
     CachedDirectory cached =
         new CachedDirectory(
