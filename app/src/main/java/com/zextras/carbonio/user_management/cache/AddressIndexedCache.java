@@ -6,7 +6,6 @@ package com.zextras.carbonio.user_management.cache;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.Expiry;
 import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
@@ -57,9 +56,7 @@ public final class AddressIndexedCache<V> {
             .ticker(ticker)
             .executor(Runnable::run)
             .maximumSize(settings.maxEntries())
-            .expireAfter(
-                Expiry.<String, Cached<V>>writing(
-                    (k, v) -> Duration.ofSeconds(settings.ttlSeconds())))
+            .expireAfterWrite(Duration.ofSeconds(Math.max(0, settings.ttlSeconds())))
             .removalListener(
                 (String key, Cached<V> value, RemovalCause cause) -> {
                   if (value != null) {
@@ -98,9 +95,6 @@ public final class AddressIndexedCache<V> {
                 return loaded == null ? null : describe(k, loaded);
               },
               loaded -> {
-                if (!settings.enabled()) {
-                  return loaded;
-                }
                 return cache
                     .asMap()
                     .compute(id, (k, previous) -> previous != null ? previous : register(loaded));

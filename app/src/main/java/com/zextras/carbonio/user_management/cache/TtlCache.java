@@ -6,7 +6,6 @@ package com.zextras.carbonio.user_management.cache;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.Expiry;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import java.time.Duration;
@@ -30,7 +29,7 @@ public final class TtlCache<K, V> {
             .ticker(ticker)
             .executor(Runnable::run)
             .maximumSize(settings.maxEntries())
-            .expireAfter(Expiry.<K, V>writing((k, v) -> Duration.ofSeconds(settings.ttlSeconds())))
+            .expireAfterWrite(Duration.ofSeconds(Math.max(0, settings.ttlSeconds())))
             .build();
   }
 
@@ -47,9 +46,6 @@ public final class TtlCache<K, V> {
         () -> cache.getIfPresent(key),
         loader,
         loaded -> {
-          if (!settings.enabled()) {
-            return loaded;
-          }
           V existing = cache.asMap().putIfAbsent(key, loaded);
           return existing != null ? existing : loaded;
         });

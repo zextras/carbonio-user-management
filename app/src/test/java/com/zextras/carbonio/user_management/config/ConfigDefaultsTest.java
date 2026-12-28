@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 
 class ConfigDefaultsTest {
 
+  private static final String PREFIX = "application-config.";
+
   @Test
   void theFallbacksInTheCodeAreTheDefaultsOfApplicationProperties() throws IOException {
     Properties properties = new Properties();
@@ -63,9 +65,14 @@ class ConfigDefaultsTest {
                 ApplicationConfig.REDIS_RESPONSE_TIMEOUT,
                 (long) UserManagementServiceConfig.DEFAULT_REDIS_RESPONSE_TIMEOUT_MILLIS));
 
+    assertThat(
+            properties.stringPropertyNames().stream()
+                .filter(name -> name.startsWith(PREFIX))
+                .map(name -> name.substring(PREFIX.length())))
+        .containsExactlyInAnyOrderElementsOf(fallbacks.keySet());
     fallbacks.forEach(
         (key, fallback) ->
-            assertThat(properties.getProperty("application-config." + key))
+            assertThat(properties.getProperty(PREFIX + key))
                 .as(key)
                 .isEqualTo(Long.toString(fallback)));
   }

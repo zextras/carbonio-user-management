@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TtlCacheTest {
 
@@ -199,9 +201,11 @@ class TtlCacheTest {
     assertThat(cache.get("k", k -> "v2")).isEqualTo("v2");
   }
 
-  @Test
-  void aNonPositiveTtlLoadsEveryTimeAndCachesNothing() {
-    TtlCache<String, String> cache = new TtlCache<>(TestCacheSettings.of(0, 1000), time.ticker());
+  @ParameterizedTest
+  @ValueSource(longs = {0, -3})
+  void aNonPositiveTtlLoadsEveryTimeAndCachesNothing(long ttlSeconds) {
+    TtlCache<String, String> cache =
+        new TtlCache<>(TestCacheSettings.of(ttlSeconds, 1000), time.ticker());
     AtomicInteger calls = new AtomicInteger();
 
     cache.get("k", k -> "v" + calls.incrementAndGet());

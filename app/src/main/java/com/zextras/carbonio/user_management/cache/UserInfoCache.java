@@ -23,9 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Cache for {@link UserInfo}, keyed by userId with a secondary index by address.
  *
- * <p>Each entry's TTL is read from {@code cache.ttl} at insertion time via Caffeine's {@code
- * VarExpiration} API, so config changes on Consul take effect immediately without restart. The
- * cache holds at most {@code cache.max-entries} entries.
+ * <p>Each entry's TTL is set at insertion through Caffeine's {@code VarExpiration} API, never
+ * longer than {@code cache.ttl}, which {@link CacheSettings} reads once at startup. The cache holds
+ * at most {@code cache.max-entries} entries.
  *
  * <p>The index ({@code addressToUserId}) maps the lowercased primary email, every {@code
  * zimbraMailAlias} and every {@code zimbraOldMailAddress} of the entry to its userId. Caffeine's
