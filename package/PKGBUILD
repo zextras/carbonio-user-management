@@ -17,6 +17,7 @@ depends=(
   "service-discover"
   "service-discover-base"
   "service-discover-template"
+  "carbonio-configd"
   "carbonio-openjdk"
 )
 source=(
@@ -36,8 +37,8 @@ source=(
 )
 sha256sums=(
   '7169786450b93c2faebd136913fcddfd8b84de69d3c01c885a160ac734cd40a9'
-  'd473316524c545067a002a83a6ee48b1885db630658798d55a80df68e7a6e51d'
-  '49aa17b95d3de0ea39293d315f9a7f05b4da742450208e717c343b52ed08095d'
+  'a59dc25332d1ada22b68bc3dcf000617bdbe922a384344ce343b41e6d7d8d7c8'
+  'e8cbc6e971670b1dc8b20c6736209ebcc706ad4d033cd32b2e34089da288a4f4'
   '57bd95f4d56429d1a7f6d3b15b5fddf189a3073aadf0cba4dfbde7e8dedb313a'
   '1f4a0c07ff93e6c357c2e7895767f4f0d55281a49eb966136dd93202d6bb4403'
   '8e19b44c64ebb9b717d20e38853442c8b99697d71f985cf742bb10e9e66bd733'
