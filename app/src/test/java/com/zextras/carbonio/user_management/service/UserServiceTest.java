@@ -218,7 +218,7 @@ class UserServiceTest {
     private UserService serviceWithRealCache() {
       Ticker ticker = Ticker.systemTicker();
       UserMyselfCache realCache =
-          new UserMyselfCache(TestCacheSettings.of(900, ticker), ticker, Clock.systemUTC());
+          new UserMyselfCache(TestCacheSettings.of(900), ticker, Clock.systemUTC());
       return new UserService(directory, userInfoCache, realCache, LdapSettings.defaults());
     }
 
@@ -336,7 +336,7 @@ class UserServiceTest {
 
     private UserService serviceWithRealInfoCache() {
       Ticker ticker = Ticker.systemTicker();
-      UserInfoCache realCache = new UserInfoCache(TestCacheSettings.of(900, ticker), ticker);
+      UserInfoCache realCache = new UserInfoCache(TestCacheSettings.of(900), ticker);
       return new UserService(directory, realCache, userMyselfCache, LdapSettings.defaults());
     }
 

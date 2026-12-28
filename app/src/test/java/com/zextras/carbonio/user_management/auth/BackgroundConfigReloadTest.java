@@ -78,18 +78,18 @@ class BackgroundConfigReloadTest {
     CachedDirectory cached =
         new CachedDirectory(
             new LdapDirectory(gate.proxy(counting.ldap())),
-            TestCacheSettings.of(TTL_SECONDS, ticker),
+            TestCacheSettings.of(TTL_SECONDS),
             ticker,
             LdapSettings.defaults());
     registry = new ConfiguredTokenRegistry(cached, RedisSettings.defaults());
     verifier = new AuthTokenVerifier(cached, clock, registry);
     cachedDirectory = cached;
     directory = new LdapUserDirectory(cached, new AccountResolver(cached), verifier, clock);
-    myselfCache = new UserMyselfCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker, clock);
+    myselfCache = new UserMyselfCache(TestCacheSettings.of(TTL_SECONDS), ticker, clock);
     service =
         new UserService(
             directory,
-            new UserInfoCache(TestCacheSettings.of(TTL_SECONDS, ticker), ticker),
+            new UserInfoCache(TestCacheSettings.of(TTL_SECONDS), ticker),
             myselfCache,
             LdapSettings.defaults(),
             verifier);

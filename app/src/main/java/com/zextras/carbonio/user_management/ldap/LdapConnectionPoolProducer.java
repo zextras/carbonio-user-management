@@ -1,9 +1,5 @@
 package com.zextras.carbonio.user_management.ldap;
 
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_MASTER_POOL_SIZE;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS;
-
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
@@ -91,8 +87,8 @@ public class LdapConnectionPoolProducer {
     // with createIfNecessary off the pool never grows past its initial size
     pool.setCreateIfNecessary(false);
     pool.setMaxWaitTimeMillis(settings.poolMaxWaitMillis());
-    pool.setHealthCheck(new ConnectionLossHealthCheck(LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS));
-    pool.setHealthCheckIntervalMillis(LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS);
+    pool.setHealthCheck(new ConnectionLossHealthCheck(settings.healthCheckMaxResponseMillis()));
+    pool.setHealthCheckIntervalMillis(settings.healthCheckIntervalMillis());
     pool.setRetryFailedOperationsDueToInvalidConnections(true);
     return pool;
   }
@@ -117,7 +113,7 @@ public class LdapConnectionPoolProducer {
     boolean startTls = startTls(masterUrls);
 
     logger.info("Connecting to the LDAP master at {} (StartTLS: {})", masterUrls, startTls);
-    return newPool(masterUrls, bindDn, bindPassword, startTls, LDAP_MASTER_POOL_SIZE, settings);
+    return newPool(masterUrls, bindDn, bindPassword, startTls, settings.masterPoolSize(), settings);
   }
 
   public void close(@Disposes LDAPConnectionPool pool) {

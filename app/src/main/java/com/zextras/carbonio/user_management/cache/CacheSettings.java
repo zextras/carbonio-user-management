@@ -4,52 +4,44 @@
 
 package com.zextras.carbonio.user_management.cache;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.Ticker;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.DEFAULT_CACHE_MAX_ENTRIES;
+import static com.zextras.carbonio.user_management.UserManagementServiceConfig.DEFAULT_CACHE_TTL_SECONDS;
+
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
+import com.zextras.carbonio.user_management.config.NumericSetting;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
-import java.util.concurrent.TimeUnit;
 
 @Singleton
 public class CacheSettings {
 
-  private static final long CONFIG_CACHE_SECONDS = 60;
-  private static final String TTL_MEMO_KEY = "ttl";
-
-  private final ApplicationConfigService configService;
+  private final long ttlSeconds;
   private final long maxEntries;
-  private final Cache<String, Long> ttlMemo;
 
   @Inject
-  public CacheSettings(ApplicationConfigService configService, Ticker ticker) {
-    this.configService = configService;
-    this.maxEntries = read(ApplicationConfig.CACHE_MAX_ENTRIES);
-    this.ttlMemo =
-        Caffeine.newBuilder()
-            .ticker(ticker)
-            .expireAfterWrite(CONFIG_CACHE_SECONDS, TimeUnit.SECONDS)
-            .build();
+  public CacheSettings(ApplicationConfigService configService) {
+    this(
+        NumericSetting.anyLong(
+            configService, ApplicationConfig.CACHE_TTL, DEFAULT_CACHE_TTL_SECONDS),
+        NumericSetting.positiveLong(
+            configService, ApplicationConfig.CACHE_MAX_ENTRIES, DEFAULT_CACHE_MAX_ENTRIES));
+  }
+
+  public CacheSettings(long ttlSeconds, long maxEntries) {
+    this.ttlSeconds = ttlSeconds;
+    this.maxEntries = maxEntries;
   }
 
   public long ttlSeconds() {
-    return ttlMemo.get(TTL_MEMO_KEY, k -> read(ApplicationConfig.CACHE_TTL));
+    return ttlSeconds;
   }
 
   public boolean enabled() {
-    return ttlSeconds() > 0;
+    return ttlSeconds > 0;
   }
 
   public long maxEntries() {
     return maxEntries;
-  }
-
-  private long read(String key) {
-    return configService
-        .get(key)
-        .map(Long::parseLong)
-        .orElseThrow(() -> new IllegalStateException("Missing config value " + key));
   }
 }

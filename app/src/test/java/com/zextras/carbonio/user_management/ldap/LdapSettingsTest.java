@@ -43,6 +43,21 @@ class LdapSettingsTest {
     assertThat(settings.responseTimeoutMillis()).isEqualTo(7_000);
   }
 
+  @Test
+  void theMasterPoolAndTheHealthCheckAreConfigurable() {
+    LdapSettings settings =
+        new LdapSettings(
+            config(
+                Map.of(
+                    ApplicationConfig.LDAP_MASTER_POOL_SIZE, "3",
+                    ApplicationConfig.LDAP_HEALTH_CHECK_INTERVAL, "10000",
+                    ApplicationConfig.LDAP_HEALTH_CHECK_MAX_RESPONSE, "4000")));
+
+    assertThat(settings.masterPoolSize()).isEqualTo(3);
+    assertThat(settings.healthCheckIntervalMillis()).isEqualTo(10_000);
+    assertThat(settings.healthCheckMaxResponseMillis()).isEqualTo(4_000);
+  }
+
   static Stream<Map<String, String>> absentInvalidOrOutOfRangeValues() {
     return Stream.of(
         Map.of(),
@@ -50,7 +65,10 @@ class LdapSettingsTest {
             ApplicationConfig.LDAP_POOL_SIZE, "0",
             ApplicationConfig.LDAP_POOL_MAX_WAIT, "-5",
             ApplicationConfig.LDAP_CONNECT_TIMEOUT, "fast",
-            ApplicationConfig.LDAP_RESPONSE_TIMEOUT, "99999999999999999999"),
+            ApplicationConfig.LDAP_RESPONSE_TIMEOUT, "99999999999999999999",
+            ApplicationConfig.LDAP_MASTER_POOL_SIZE, "0",
+            ApplicationConfig.LDAP_HEALTH_CHECK_INTERVAL, "often",
+            ApplicationConfig.LDAP_HEALTH_CHECK_MAX_RESPONSE, "-1"),
         Map.of(
             ApplicationConfig.LDAP_POOL_SIZE, "3000000000",
             ApplicationConfig.LDAP_CONNECT_TIMEOUT, "3000000000"));
@@ -65,6 +83,9 @@ class LdapSettingsTest {
     assertThat(settings.poolMaxWaitMillis()).isEqualTo(2_000);
     assertThat(settings.connectTimeoutMillis()).isEqualTo(3_000);
     assertThat(settings.responseTimeoutMillis()).isEqualTo(3_000);
+    assertThat(settings.masterPoolSize()).isEqualTo(1);
+    assertThat(settings.healthCheckIntervalMillis()).isEqualTo(30_000);
+    assertThat(settings.healthCheckMaxResponseMillis()).isEqualTo(30_000);
   }
 
   @Test

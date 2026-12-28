@@ -61,7 +61,7 @@ class CachedAccountsTest {
     cached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap()),
-            TestCacheSettings.of(TTL_SECONDS, time.ticker()),
+            TestCacheSettings.of(TTL_SECONDS),
             time.ticker(),
             LdapSettings.defaults());
     directory =
@@ -167,7 +167,7 @@ class CachedAccountsTest {
     CachedDirectory uncached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap()),
-            TestCacheSettings.of(ttlSeconds, time.ticker()),
+            TestCacheSettings.of(ttlSeconds),
             time.ticker(),
             LdapSettings.defaults());
     return new LdapUserDirectory(

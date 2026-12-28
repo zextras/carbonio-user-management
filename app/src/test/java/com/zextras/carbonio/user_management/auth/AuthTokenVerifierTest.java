@@ -62,7 +62,7 @@ class AuthTokenVerifierTest {
     Ticker ticker = time.ticker();
     CachedDirectory cached =
         new CachedDirectory(
-            directory, TestCacheSettings.of(ttlSeconds, ticker), ticker, LdapSettings.defaults());
+            directory, TestCacheSettings.of(ttlSeconds), ticker, LdapSettings.defaults());
     verifier =
         new AuthTokenVerifier(cached, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
   }

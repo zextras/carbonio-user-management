@@ -32,7 +32,7 @@ class AddressIndexedCacheTest {
 
   private AddressIndexedCache<Account> cache(long maxEntries) {
     return new AddressIndexedCache<>(
-        TestCacheSettings.of(100, maxEntries, time.ticker()), time.ticker(), Account::addresses);
+        TestCacheSettings.of(100, maxEntries), time.ticker(), Account::addresses);
   }
 
   @Test

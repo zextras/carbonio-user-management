@@ -11,7 +11,7 @@ import static com.zextras.carbonio.user_management.UserManagementServiceConfig.D
 
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
-import com.zextras.carbonio.user_management.config.PositiveSetting;
+import com.zextras.carbonio.user_management.config.NumericSetting;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -26,17 +26,17 @@ public class RedisSettings {
   @Inject
   public RedisSettings(ApplicationConfigService configService) {
     this(
-        PositiveSetting.intValue(
+        NumericSetting.positiveInt(
             configService, ApplicationConfig.REDIS_POOL_SIZE, DEFAULT_REDIS_POOL_SIZE),
-        PositiveSetting.longValue(
+        NumericSetting.positiveLong(
             configService,
             ApplicationConfig.REDIS_POOL_MAX_WAIT,
             DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS),
-        PositiveSetting.intValue(
+        NumericSetting.positiveInt(
             configService,
             ApplicationConfig.REDIS_CONNECT_TIMEOUT,
             DEFAULT_REDIS_CONNECT_TIMEOUT_MILLIS),
-        PositiveSetting.intValue(
+        NumericSetting.positiveInt(
             configService,
             ApplicationConfig.REDIS_RESPONSE_TIMEOUT,
             DEFAULT_REDIS_RESPONSE_TIMEOUT_MILLIS));

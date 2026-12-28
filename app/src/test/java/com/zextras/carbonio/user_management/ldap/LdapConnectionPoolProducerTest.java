@@ -156,8 +156,8 @@ class LdapConnectionPoolProducerTest {
   }
 
   @Test
-  void theConfiguredValuesReachTheMainPoolAndTheMasterPoolKeepsSizeOne() throws Exception {
-    LdapSettings settings = new LdapSettings(8, 750, 1_234, 4_321);
+  void theConfiguredValuesReachTheMainAndTheMasterPool() throws Exception {
+    LdapSettings settings = new LdapSettings(8, 750, 1_234, 4_321, 2, 12_000, 5_000);
     LdapConnectionPoolProducer producer =
         producerWithSettings("ldap://127.0.0.1:1", "ldap://127.0.0.1:2", settings);
     LDAPConnectionPool main = producer.ldapConnectionPool();
@@ -165,19 +165,19 @@ class LdapConnectionPoolProducerTest {
     try {
       assertThat(main.getMaximumAvailableConnections()).isEqualTo(8);
       assertThat(master).isNotSameAs(main);
-      assertThat(master.getMaximumAvailableConnections()).isEqualTo(1);
+      assertThat(master.getMaximumAvailableConnections()).isEqualTo(2);
       for (LDAPConnectionPool pool : new LDAPConnectionPool[] {main, master}) {
         assertThat(pool.getCreateIfNecessary()).isFalse();
         assertThat(pool.getHealthCheck())
             .isInstanceOfSatisfying(
                 ConnectionLossHealthCheck.class,
-                check -> assertThat(check.maxResponseTimeMillis()).isEqualTo(30_000));
+                check -> assertThat(check.maxResponseTimeMillis()).isEqualTo(5_000));
         assertThat(pool.retryFailedOperationsDueToInvalidConnections()).isTrue();
         assertThat(pool.getMaxWaitTimeMillis()).isEqualTo(750);
         assertThat(options(pool).getConnectTimeoutMillis()).isEqualTo(1_234);
         assertThat(options(pool).getResponseTimeoutMillis()).isEqualTo(4_321);
         assertThat(options(pool).abandonOnTimeout()).isTrue();
-        assertThat(pool.getHealthCheckIntervalMillis()).isEqualTo(30_000);
+        assertThat(pool.getHealthCheckIntervalMillis()).isEqualTo(12_000);
       }
     } finally {
       master.close();

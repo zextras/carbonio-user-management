@@ -73,8 +73,7 @@ class RedisAuthTokenTest {
     LdapDirectory directory = new LdapDirectory(counting.ldap(), masterCounting.ldap());
     Ticker ticker = time.ticker();
     cachedDirectory =
-        new CachedDirectory(
-            directory, TestCacheSettings.of(900, ticker), ticker, LdapSettings.defaults());
+        new CachedDirectory(directory, TestCacheSettings.of(900), ticker, LdapSettings.defaults());
     registry =
         new ConfiguredTokenRegistry(
             cachedDirectory,
@@ -401,7 +400,7 @@ class RedisAuthTokenTest {
     CachedDirectory uncached =
         new CachedDirectory(
             new LdapDirectory(counting.ldap(), masterCounting.ldap()),
-            TestCacheSettings.of(0, ticker),
+            TestCacheSettings.of(0),
             ticker,
             LdapSettings.defaults());
     AuthTokenVerifier uncachedVerifier =

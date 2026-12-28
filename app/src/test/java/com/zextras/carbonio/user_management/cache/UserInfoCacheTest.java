@@ -29,7 +29,7 @@ class UserInfoCacheTest {
   @BeforeEach
   void setUp() {
     Ticker ticker = time.ticker();
-    cache = new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, ticker), ticker);
+    cache = new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS), ticker);
   }
 
   private static void putDefault(UserInfoCache target, UserInfo user) {
@@ -95,8 +95,7 @@ class UserInfoCacheTest {
   @Test
   void evictionDropsAllTheAddressesOfTheEntry() {
     UserInfoCache small =
-        new UserInfoCache(
-            TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2, time.ticker()), time.ticker());
+        new UserInfoCache(TestCacheSettings.of(DEFAULT_TTL_SECONDS, 2), time.ticker());
     for (int i = 0; i < 10; i++) {
       putDefault(
           small,

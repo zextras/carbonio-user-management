@@ -34,7 +34,7 @@ class UserMyselfCacheTest {
   private UserMyselfCache cacheWith(long ttlSeconds, long maxEntries) {
     Ticker ticker = time.ticker();
     return new UserMyselfCache(
-        TestCacheSettings.of(ttlSeconds, maxEntries, ticker),
+        TestCacheSettings.of(ttlSeconds, maxEntries),
         ticker,
         Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
   }

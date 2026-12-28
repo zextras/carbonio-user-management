@@ -56,7 +56,7 @@ class CachedDirectoryTest {
   private CachedDirectory cache(long ttlSeconds, long maxEntries) {
     return new CachedDirectory(
         new LdapDirectory(counting.ldap()),
-        TestCacheSettings.of(ttlSeconds, maxEntries, time.ticker()),
+        TestCacheSettings.of(ttlSeconds, maxEntries),
         time.ticker(),
         LdapSettings.defaults());
   }
@@ -203,10 +203,7 @@ class CachedDirectoryTest {
 
   private CachedDirectory cacheOver(LdapDirectory ldap) {
     return new CachedDirectory(
-        ldap,
-        TestCacheSettings.of(TTL_SECONDS, 100, time.ticker()),
-        time.ticker(),
-        LdapSettings.defaults());
+        ldap, TestCacheSettings.of(TTL_SECONDS, 100), time.ticker(), LdapSettings.defaults());
   }
 
   @Test
@@ -215,7 +212,7 @@ class CachedDirectoryTest {
     CachedDirectory directory =
         new CachedDirectory(
             slow,
-            TestCacheSettings.of(TTL_SECONDS, 100, time.ticker()),
+            TestCacheSettings.of(TTL_SECONDS, 100),
             time.ticker(),
             new LdapSettings(5, 100, 3_000, 100));
     slow.release = new CountDownLatch(1);

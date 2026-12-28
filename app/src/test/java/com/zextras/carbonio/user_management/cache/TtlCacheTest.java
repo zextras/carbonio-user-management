@@ -28,7 +28,7 @@ class TtlCacheTest {
   private final FakeTime time = new FakeTime();
 
   private TtlCache<String, String> cache() {
-    return new TtlCache<>(TestCacheSettings.of(100, 1000, time.ticker()), time.ticker());
+    return new TtlCache<>(TestCacheSettings.of(100, 1000), time.ticker());
   }
 
   @Test
@@ -119,8 +119,7 @@ class TtlCacheTest {
   @Test
   void aWaiterWhoseLeaderNeverFinishesFailsWithinTheBudgetWithoutLoading() throws Exception {
     TtlCache<String, String> cache =
-        new TtlCache<>(
-            TestCacheSettings.of(100, 1000, time.ticker()), time.ticker(), Duration.ofMillis(300));
+        new TtlCache<>(TestCacheSettings.of(100, 1000), time.ticker(), Duration.ofMillis(300));
     CountDownLatch leaderStarted = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicInteger waiterLoads = new AtomicInteger();
@@ -158,7 +157,7 @@ class TtlCacheTest {
   @Test
   void nullLoadsAreNotCachedButEmptyOptionalsAre() {
     TtlCache<String, Optional<String>> cache =
-        new TtlCache<>(TestCacheSettings.of(100, 1000, time.ticker()), time.ticker());
+        new TtlCache<>(TestCacheSettings.of(100, 1000), time.ticker());
     AtomicInteger calls = new AtomicInteger();
 
     cache.get(
@@ -202,8 +201,7 @@ class TtlCacheTest {
 
   @Test
   void aNonPositiveTtlLoadsEveryTimeAndCachesNothing() {
-    TtlCache<String, String> cache =
-        new TtlCache<>(TestCacheSettings.of(0, 1000, time.ticker()), time.ticker());
+    TtlCache<String, String> cache = new TtlCache<>(TestCacheSettings.of(0, 1000), time.ticker());
     AtomicInteger calls = new AtomicInteger();
 
     cache.get("k", k -> "v" + calls.incrementAndGet());
@@ -215,8 +213,7 @@ class TtlCacheTest {
 
   @Test
   void theCacheHoldsAtMostMaxEntries() {
-    TtlCache<String, String> cache =
-        new TtlCache<>(TestCacheSettings.of(100, 2, time.ticker()), time.ticker());
+    TtlCache<String, String> cache = new TtlCache<>(TestCacheSettings.of(100, 2), time.ticker());
     for (int i = 0; i < 50; i++) {
       cache.get("k" + i, k -> "v");
     }

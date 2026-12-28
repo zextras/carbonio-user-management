@@ -44,13 +44,15 @@ public final class UserManagementServiceConfig {
         description =
             "Time to live, in seconds, of every cached value (users, COS, domains, servers,"
                 + " global config); a current-user entry never outlives its token; 0 or a negative"
-                + " value disables all caches")
+                + " value disables all caches; read once at startup, a change needs a restart; a"
+                + " missing or non-numeric value logs a warning and uses the default")
     public static final String CACHE_TTL = "cache.ttl";
 
     @ConfigKey(
         description =
             "Maximum number of entries of each cache; read once at startup, a change needs a"
-                + " restart")
+                + " restart; a missing, non-numeric or non-positive value logs a warning and uses"
+                + " the default")
     public static final String CACHE_MAX_ENTRIES = "cache.max-entries";
 
     @ConfigKey(
@@ -96,6 +98,30 @@ public final class UserManagementServiceConfig {
 
     @ConfigKey(
         description =
+            "LDAP connections to the master, fixed, used only when ldap_master_url differs from"
+                + " ldap_url, to reload an account whose auth token is not registered on its"
+                + " cached copy; read once at startup, a change needs a restart; a missing,"
+                + " non-numeric or non-positive value logs a warning and uses the default")
+    public static final String LDAP_MASTER_POOL_SIZE = "ldap.ldap-master-pool-size";
+
+    @ConfigKey(
+        description =
+            "Milliseconds between two background health checks of the idle LDAP connections"
+                + " (a read of the root DSE, like mailbox); read once at startup, a change needs a"
+                + " restart; a missing, non-numeric or non-positive value logs a warning and uses"
+                + " the default")
+    public static final String LDAP_HEALTH_CHECK_INTERVAL = "ldap.ldap-health-check-interval";
+
+    @ConfigKey(
+        description =
+            "Milliseconds the background health check waits for the root DSE before it replaces"
+                + " the connection; read once at startup, a change needs a restart; a missing,"
+                + " non-numeric or non-positive value logs a warning and uses the default")
+    public static final String LDAP_HEALTH_CHECK_MAX_RESPONSE =
+        "ldap.ldap-health-check-max-response";
+
+    @ConfigKey(
+        description =
             "Maximum Redis connections per instance, used only when zimbraEphemeralBackendURL"
                 + " points to Redis; read once at startup, a change needs a restart; a missing,"
                 + " non-numeric or non-positive value logs a warning and uses the default")
@@ -123,13 +149,15 @@ public final class UserManagementServiceConfig {
     public static final String REDIS_RESPONSE_TIMEOUT = "redis.redis-response-timeout";
   }
 
+  public static final long DEFAULT_CACHE_TTL_SECONDS = 900;
+  public static final long DEFAULT_CACHE_MAX_ENTRIES = 100_000;
   public static final int DEFAULT_LDAP_POOL_SIZE = 5;
   public static final long DEFAULT_LDAP_POOL_MAX_WAIT_MILLIS = 2_000;
   public static final int DEFAULT_LDAP_CONNECT_TIMEOUT_MILLIS = 3_000;
   public static final long DEFAULT_LDAP_RESPONSE_TIMEOUT_MILLIS = 3_000;
-  public static final int LDAP_MASTER_POOL_SIZE = 1;
-  public static final long LDAP_POOL_HEALTH_CHECK_INTERVAL_MILLIS = 30_000;
-  public static final long LDAP_POOL_HEALTH_CHECK_MAX_RESPONSE_MILLIS = 30_000;
+  public static final int DEFAULT_LDAP_MASTER_POOL_SIZE = 1;
+  public static final long DEFAULT_LDAP_HEALTH_CHECK_INTERVAL_MILLIS = 30_000;
+  public static final long DEFAULT_LDAP_HEALTH_CHECK_MAX_RESPONSE_MILLIS = 30_000;
   public static final long LDAP_WAIT_BUDGET_MARGIN_MILLIS = 2_000;
   public static final int DEFAULT_REDIS_PORT = 6379;
   public static final int DEFAULT_REDIS_POOL_SIZE = 8;
