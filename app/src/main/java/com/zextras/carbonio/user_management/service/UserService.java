@@ -4,6 +4,7 @@
 
 package com.zextras.carbonio.user_management.service;
 
+import com.zextras.carbonio.user_management.auth.RedisSettings;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
@@ -39,6 +40,7 @@ public class UserService {
   private final UserMyselfCache userMyselfCache;
   private final TokenRevocation revocation;
   private final Duration waitBudget;
+  private final Duration myselfWaitBudget;
 
   // Coalescing maps: prevent concurrent calls for the same key.
   private final ConcurrentHashMap<String, CompletableFuture<Optional<UserInfo>>> inflightById =
@@ -49,6 +51,22 @@ public class UserService {
       new ConcurrentHashMap<>();
 
   @Inject
+  public UserService(
+      UserDirectory directory,
+      UserInfoCache userInfoCache,
+      UserMyselfCache userMyselfCache,
+      LdapSettings ldapSettings,
+      RedisSettings redisSettings,
+      TokenRevocation revocation) {
+    this(
+        directory,
+        userInfoCache,
+        userMyselfCache,
+        ldapSettings.waitBudget(),
+        myselfWaitBudget(ldapSettings, redisSettings),
+        revocation);
+  }
+
   public UserService(
       UserDirectory directory,
       UserInfoCache userInfoCache,
@@ -85,11 +103,28 @@ public class UserService {
       UserMyselfCache userMyselfCache,
       Duration waitBudget,
       TokenRevocation revocation) {
+    this(directory, userInfoCache, userMyselfCache, waitBudget, waitBudget, revocation);
+  }
+
+  UserService(
+      UserDirectory directory,
+      UserInfoCache userInfoCache,
+      UserMyselfCache userMyselfCache,
+      Duration waitBudget,
+      Duration myselfWaitBudget,
+      TokenRevocation revocation) {
     this.directory = directory;
     this.userInfoCache = userInfoCache;
     this.userMyselfCache = userMyselfCache;
     this.waitBudget = waitBudget;
+    this.myselfWaitBudget = myselfWaitBudget;
     this.revocation = revocation;
+  }
+
+  static Duration myselfWaitBudget(LdapSettings ldapSettings, RedisSettings redisSettings) {
+    return ldapSettings
+        .waitBudget()
+        .plusMillis(redisSettings.poolMaxWaitMillis() + redisSettings.responseTimeoutMillis());
   }
 
   public Optional<UserMyself> getUserMyself(String token) {
@@ -110,6 +145,7 @@ public class UserService {
         inflightMyself,
         token,
         "myself",
+        myselfWaitBudget,
         () -> userMyselfCache.getByToken(token).filter(m -> !revoked(token)),
         () -> loadUserMyself(token));
   }
@@ -156,6 +192,7 @@ public class UserService {
         inflightById,
         userId,
         "id " + userId,
+        waitBudget,
         () -> userInfoCache.getByUserId(userId),
         () -> directory.byId(userId).map(this::cacheEntry));
   }
@@ -174,6 +211,7 @@ public class UserService {
         inflightByEmail,
         address,
         "email",
+        waitBudget,
         () -> userInfoCache.getByEmail(address),
         () -> directory.byEmail(address).map(this::cacheEntry));
   }
@@ -221,12 +259,13 @@ public class UserService {
       ConcurrentHashMap<String, CompletableFuture<Optional<V>>> inflight,
       String key,
       String label,
+      Duration budget,
       Supplier<Optional<V>> cached,
       Supplier<Optional<V>> loader) {
     CompletableFuture<Optional<V>> future = new CompletableFuture<>();
     CompletableFuture<Optional<V>> existing = inflight.putIfAbsent(key, future);
     if (existing != null) {
-      return await(existing, label);
+      return await(existing, label, budget);
     }
     try {
       Optional<V> result = cached.get();
@@ -243,9 +282,10 @@ public class UserService {
     }
   }
 
-  private <V> Optional<V> await(CompletableFuture<Optional<V>> leader, String label) {
+  private <V> Optional<V> await(
+      CompletableFuture<Optional<V>> leader, String label, Duration budget) {
     try {
-      return leader.get(waitBudget.toMillis(), TimeUnit.MILLISECONDS);
+      return leader.get(budget.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
       throw new DirectoryException("Timed out waiting for the in-flight load of " + label, e);
     } catch (ExecutionException e) {

@@ -13,12 +13,14 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.zextras.carbonio.user_management.auth.RedisSettings;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
 import com.zextras.carbonio.user_management.ldap.DirectoryException;
 import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import com.zextras.carbonio.user_management.logging.LogCapture;
 import com.zextras.carbonio.user_management.record.UserInfo;
+import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.carbonio.user_management.rest.UserResource;
 import com.zextras.carbonio.user_management.service.UserDirectory.UserEntry;
 import com.zextras.carbonio.user_management.testsupport.Concurrency;
@@ -152,6 +154,45 @@ class UserServiceCoalesceTest {
     leader.get(10, TimeUnit.SECONDS);
 
     assertThat(loads.get()).isEqualTo(1);
+  }
+
+  @Test
+  void aMyselfWaiterAlsoWaitsForTheRedisCheckOfTheLeader() throws Exception {
+    UserService service =
+        new UserService(
+            directory,
+            userInfoCache,
+            userMyselfCache,
+            Duration.ofMillis(100),
+            Duration.ofSeconds(10),
+            TokenRevocation.NEVER);
+    when(userMyselfCache.getByToken("t")).thenReturn(Optional.empty());
+    CountDownLatch leaderStarted = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    when(directory.byToken("t")).thenAnswer(inv -> blockUntil(leaderStarted, release));
+
+    CompletableFuture<Optional<UserMyself>> leader =
+        concurrency.onThread(() -> service.getUserMyself("t"));
+    Concurrency.await(leaderStarted);
+    CompletableFuture<Optional<UserMyself>> waiter =
+        concurrency.onThread(() -> service.getUserMyself("t"));
+    concurrency.awaitBlocked(2);
+    Thread.sleep(300);
+    release.countDown();
+
+    assertThat(leader.get(10, TimeUnit.SECONDS)).isEmpty();
+    assertThat(waiter.get(10, TimeUnit.SECONDS)).isEmpty();
+    verify(directory, times(1)).byToken("t");
+  }
+
+  @Test
+  void theMyselfBudgetAddsTheRedisWaitAndResponseTimeoutToTheLdapBudget() {
+    assertThat(UserService.myselfWaitBudget(LdapSettings.defaults(), RedisSettings.defaults()))
+        .isEqualTo(Duration.ofMillis(9_000));
+    assertThat(
+            UserService.myselfWaitBudget(
+                new LdapSettings(5, 2_000, 3_000, 3_000), new RedisSettings(8, 10_000, 1_000, 700)))
+        .isEqualTo(Duration.ofMillis(17_700));
   }
 
   @Test
