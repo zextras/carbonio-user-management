@@ -12,16 +12,13 @@ import static com.zextras.carbonio.user_management.UserManagementServiceConfig.L
 
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.UserManagementServiceConfig.ApplicationConfig;
+import com.zextras.carbonio.user_management.config.PositiveSetting;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.time.Duration;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 @Singleton
 public class LdapSettings {
-
-  private static final Logger logger = LoggerFactory.getLogger(LdapSettings.class);
 
   private final int poolSize;
   private final long poolMaxWaitMillis;
@@ -31,24 +28,18 @@ public class LdapSettings {
   @Inject
   public LdapSettings(ApplicationConfigService configService) {
     this(
-        (int)
-            positive(configService, ApplicationConfig.LDAP_POOL_SIZE, DEFAULT_LDAP_POOL_SIZE, true),
-        positive(
+        PositiveSetting.intValue(
+            configService, ApplicationConfig.LDAP_POOL_SIZE, DEFAULT_LDAP_POOL_SIZE),
+        PositiveSetting.longValue(
+            configService, ApplicationConfig.LDAP_POOL_MAX_WAIT, DEFAULT_LDAP_POOL_MAX_WAIT_MILLIS),
+        PositiveSetting.intValue(
             configService,
-            ApplicationConfig.LDAP_POOL_MAX_WAIT,
-            DEFAULT_LDAP_POOL_MAX_WAIT_MILLIS,
-            false),
-        (int)
-            positive(
-                configService,
-                ApplicationConfig.LDAP_CONNECT_TIMEOUT,
-                DEFAULT_LDAP_CONNECT_TIMEOUT_MILLIS,
-                true),
-        positive(
+            ApplicationConfig.LDAP_CONNECT_TIMEOUT,
+            DEFAULT_LDAP_CONNECT_TIMEOUT_MILLIS),
+        PositiveSetting.longValue(
             configService,
             ApplicationConfig.LDAP_RESPONSE_TIMEOUT,
-            DEFAULT_LDAP_RESPONSE_TIMEOUT_MILLIS,
-            false));
+            DEFAULT_LDAP_RESPONSE_TIMEOUT_MILLIS));
   }
 
   public LdapSettings(
@@ -86,29 +77,5 @@ public class LdapSettings {
   public Duration waitBudget() {
     return Duration.ofMillis(
         poolMaxWaitMillis + responseTimeoutMillis + LDAP_WAIT_BUDGET_MARGIN_MILLIS);
-  }
-
-  private static long positive(
-      ApplicationConfigService configService, String key, long fallback, boolean fitsInt) {
-    String raw = configService.get(key).orElse(null);
-    long limit = fitsInt ? Integer.MAX_VALUE : Long.MAX_VALUE / 4;
-    long value = parse(raw);
-    if (value > 0 && value <= limit) {
-      return value;
-    }
-    logger.warn(
-        "Config {} is missing or not a positive number (value: {}), using the default {}",
-        key,
-        raw,
-        fallback);
-    return fallback;
-  }
-
-  private static long parse(String raw) {
-    try {
-      return raw == null ? -1 : Long.parseLong(raw.trim());
-    } catch (NumberFormatException e) {
-      return -1;
-    }
   }
 }

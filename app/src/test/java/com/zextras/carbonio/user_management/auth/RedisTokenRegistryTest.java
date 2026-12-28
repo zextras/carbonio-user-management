@@ -47,16 +47,17 @@ class RedisTokenRegistryTest {
     return new AuthTokenClaims(ACCOUNT, 4_000_000_000_000L, "zimbra", tokenId, false);
   }
 
-  private static Redis backend(int port, int poolSize, long maxWaitMillis) {
-    return new Redis(RedisTestServer.host(), port, poolSize, maxWaitMillis);
+  private static Redis backend(int port) {
+    return new Redis(RedisTestServer.host(), port);
+  }
+
+  private static RedisSettings settings(int poolSize, long maxWaitMillis) {
+    return new RedisSettings(poolSize, maxWaitMillis, 1_000, 1_000);
   }
 
   private RedisTokenRegistry registry() {
-    return registry(backend(RedisTestServer.port(), 8, 1_000));
-  }
-
-  private RedisTokenRegistry registry(Redis backend) {
-    RedisTokenRegistry registry = new RedisTokenRegistry(backend);
+    RedisTokenRegistry registry =
+        new RedisTokenRegistry(backend(RedisTestServer.port()), RedisSettings.defaults());
     toClose.add(registry);
     return registry;
   }
@@ -81,8 +82,8 @@ class RedisTokenRegistryTest {
 
   @Test
   void anUnreachableRedisFailsWithTheUnavailableExceptionAfterOneRetry() {
-    Redis backend = backend(Ports.closedPort(), 8, 1_000);
-    CountingPool pool = new CountingPool(backend);
+    Redis backend = backend(Ports.closedPort());
+    CountingPool pool = new CountingPool(backend, settings(8, 1_000));
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
     toClose.add(registry);
 
@@ -93,8 +94,8 @@ class RedisTokenRegistryTest {
 
   @Test
   void aTimeoutFailsFastWithoutRetry() {
-    Redis backend = backend(RedisTestServer.port(), 8, 1_000);
-    CountingPool pool = new CountingPool(backend);
+    Redis backend = backend(RedisTestServer.port());
+    CountingPool pool = new CountingPool(backend, settings(8, 1_000));
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
     toClose.add(registry);
     RedisTestServer.pause();
@@ -110,8 +111,8 @@ class RedisTokenRegistryTest {
 
   @Test
   void anExhaustedPoolFailsAfterTheMaxWaitWithoutRetry() {
-    Redis backend = backend(RedisTestServer.port(), 1, 200);
-    JedisPool pool = RedisTokenRegistry.newPool(backend);
+    Redis backend = backend(RedisTestServer.port());
+    JedisPool pool = RedisTokenRegistry.newPool(backend, settings(1, 200));
     toClose.add(pool);
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
     toClose.add(registry);
@@ -129,8 +130,8 @@ class RedisTokenRegistryTest {
 
   @Test
   void aBrokenConnectionIsRetriedOnceOnAFreshConnection() {
-    Redis backend = backend(RedisTestServer.port(), 8, 1_000);
-    CountingPool pool = new CountingPool(backend);
+    Redis backend = backend(RedisTestServer.port());
+    CountingPool pool = new CountingPool(backend, settings(8, 1_000));
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool);
     toClose.add(registry);
     try (Jedis jedis = RedisTestServer.client()) {
@@ -155,8 +156,8 @@ class RedisTokenRegistryTest {
 
   @Test
   void warningsAreRateLimitedAndRecoveryIsLoggedOnlyAfterAQuietPeriod() {
-    Redis backend = backend(RedisTestServer.port(), 8, 1_000);
-    JedisPool pool = RedisTokenRegistry.newPool(backend);
+    Redis backend = backend(RedisTestServer.port());
+    JedisPool pool = RedisTokenRegistry.newPool(backend, settings(8, 1_000));
     toClose.add(pool);
     FakeTime time = new FakeTime(1_000_000_000L);
     RedisTokenRegistry registry = new RedisTokenRegistry(backend, pool, time.ticker()::read);
@@ -197,11 +198,11 @@ class RedisTokenRegistryTest {
 
   @Test
   void closingWaitsForTheRequestsInFlightAndLaterRequestsAreTurnedAway() throws Exception {
-    Redis backend = backend(RedisTestServer.port(), 8, 1_000);
+    Redis backend = backend(RedisTestServer.port());
     CountDownLatch borrowing = new CountDownLatch(1);
     CountDownLatch proceed = new CountDownLatch(1);
     CountingPool pool =
-        new CountingPool(backend) {
+        new CountingPool(backend, RedisSettings.defaults()) {
           @Override
           public Jedis getResource() {
             borrowing.countDown();

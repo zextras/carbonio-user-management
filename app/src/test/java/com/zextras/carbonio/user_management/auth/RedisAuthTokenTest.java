@@ -78,9 +78,9 @@ class RedisAuthTokenTest {
     registry =
         new ConfiguredTokenRegistry(
             cachedDirectory,
-            LdapSettings.defaults(),
+            RedisSettings.defaults(),
             backend -> {
-              CountingPool pool = new CountingPool(backend);
+              CountingPool pool = new CountingPool(backend, RedisSettings.defaults());
               pools.add(pool);
               return new RedisTokenRegistry(backend, pool);
             });
@@ -96,15 +96,7 @@ class RedisAuthTokenTest {
   }
 
   private void backend(String url) throws Exception {
-    backend(url, null, null);
-  }
-
-  private void backend(String url, String poolSize, String poolTimeout) throws Exception {
-    List<Modification> changes = new ArrayList<>();
-    changes.add(replace("zimbraEphemeralBackendURL", url));
-    changes.add(replace("zimbraSSDBResourcePoolSize", poolSize));
-    changes.add(replace("zimbraSSDBResourcePoolTimeout", poolTimeout));
-    zimbra.modify("cn=config,cn=zimbra", changes);
+    zimbra.modify("cn=config,cn=zimbra", List.of(replace("zimbraEphemeralBackendURL", url)));
     time.advanceNanos(TimeUnit.MILLISECONDS.toNanos(1));
     cachedDirectory.reloadConfig(cachedDirectory.now());
   }
@@ -310,20 +302,17 @@ class RedisAuthTokenTest {
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
     assertThat(pools).hasSize(1);
 
-    backend(redisUrl(), "3", "250ms");
-
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    assertThat(pools).hasSize(2);
-    assertThat(pools.get(0).closes).hasValue(1);
-    assertThat(pools.get(1).closes).hasValue(0);
-    assertThat(pools.get(1).backend.poolSize()).isEqualTo(3);
-    assertThat(pools.get(1).backend.maxWaitMillis()).isEqualTo(250);
-
     backend("ldap://default");
 
     assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-    assertThat(pools.get(1).closes).hasValue(1);
+    assertThat(pools.get(0).closes).hasValue(1);
+
+    backend(redisUrl());
+
+    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
+    assertThat(pools).hasSize(2);
+    assertThat(pools.get(1).closes).hasValue(0);
   }
 
   @Test
@@ -331,9 +320,9 @@ class RedisAuthTokenTest {
     backend(redisUrl());
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
 
-    backend(redisUrl(), "0", "0");
+    backend(redisUrl() + "/0");
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
-    backend(redisUrl(), "junk", "junk");
+    backend(redisUrl().replace("redis://", "redis://user@"));
     assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isEmpty();
 
     assertThat(pools).hasSize(1);
@@ -343,9 +332,9 @@ class RedisAuthTokenTest {
   @Test
   void switchingUnderConcurrentLoadLeaksNoPoolAndFailsNoRequest() throws Exception {
     backend(redisUrl());
-    register(REDIS_ONLY_TOKEN_ID);
-    assertThat(verifier.verify(token(REDIS_ONLY_TOKEN_ID))).isPresent();
-    String token = token(REDIS_ONLY_TOKEN_ID);
+    register(LDAP_ONLY_TOKEN_ID);
+    assertThat(verifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();
+    String token = token(LDAP_ONLY_TOKEN_ID);
     AtomicBoolean running = new AtomicBoolean(true);
     ExecutorService executor = Executors.newFixedThreadPool(8);
     List<Future<Integer>> workers = new ArrayList<>();
@@ -364,7 +353,7 @@ class RedisAuthTokenTest {
     }
     try {
       for (int i = 0; i < 60; i++) {
-        backend(redisUrl(), Integer.toString(2 + i % 5), null);
+        backend(i % 2 == 0 ? "ldap://default" : redisUrl());
         Thread.sleep(5);
       }
     } finally {
@@ -419,7 +408,7 @@ class RedisAuthTokenTest {
         new AuthTokenVerifier(
             uncached,
             Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC),
-            new ConfiguredTokenRegistry(uncached, LdapSettings.defaults()));
+            new ConfiguredTokenRegistry(uncached, RedisSettings.defaults()));
     counting.reset();
 
     assertThat(uncachedVerifier.verify(token(LDAP_ONLY_TOKEN_ID))).isPresent();

@@ -12,10 +12,10 @@ import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.auth.RedisTokenRegistry.RetiredException;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
-import com.zextras.carbonio.user_management.ldap.LdapSettings;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -30,22 +30,22 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
 
   private final CachedDirectory cachedDirectory;
   private final TokenRegistry ldap;
-  private final long maxWaitCapMillis;
+  private final RedisSettings redisSettings;
   private final Function<Redis, RedisTokenRegistry> redisFactory;
   private final Object lock = new Object();
   private volatile Current current;
 
   @Inject
-  public ConfiguredTokenRegistry(CachedDirectory cachedDirectory, LdapSettings ldapSettings) {
-    this(cachedDirectory, ldapSettings, RedisTokenRegistry::new);
+  public ConfiguredTokenRegistry(CachedDirectory cachedDirectory, RedisSettings redisSettings) {
+    this(cachedDirectory, redisSettings, backend -> new RedisTokenRegistry(backend, redisSettings));
   }
 
   ConfiguredTokenRegistry(
       CachedDirectory cachedDirectory,
-      LdapSettings ldapSettings,
+      RedisSettings redisSettings,
       Function<Redis, RedisTokenRegistry> redisFactory) {
     this.cachedDirectory = cachedDirectory;
-    this.maxWaitCapMillis = ldapSettings.poolMaxWaitMillis();
+    this.redisSettings = redisSettings;
     this.redisFactory = redisFactory;
     this.ldap = new LdapTokenRegistry(cachedDirectory);
   }
@@ -69,9 +69,9 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
 
   EphemeralBackend start(Entry config) {
     synchronized (lock) {
-      EphemeralBackend backend = EphemeralBackend.from(config, maxWaitCapMillis);
+      EphemeralBackend backend = EphemeralBackend.from(config);
       if (!(backend instanceof Invalid)) {
-        install(config, Raw.of(config), backend, current);
+        install(config, url(config), backend, current);
       }
       return backend;
     }
@@ -117,21 +117,21 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
       if (known != null && (known.config() == config || cachedDirectory.isStaleConfig(config))) {
         return known;
       }
-      Raw raw = Raw.of(config);
-      if (known != null && known.raw().equals(raw)) {
-        current = new Current(config, raw, known.backend(), known.registry());
+      String url = url(config);
+      if (known != null && Objects.equals(known.url(), url)) {
+        current = new Current(config, url, known.backend(), known.registry());
         return current;
       }
-      return install(config, raw, EphemeralBackend.from(config, maxWaitCapMillis), known);
+      return install(config, url, EphemeralBackend.from(config), known);
     }
   }
 
-  private Current install(Entry config, Raw raw, EphemeralBackend backend, Current known) {
+  private Current install(Entry config, String url, EphemeralBackend backend, Current known) {
     if (known != null && known.backend().equals(backend)) {
-      current = new Current(config, raw, backend, known.registry());
+      current = new Current(config, url, backend, known.registry());
       return current;
     }
-    Current next = new Current(config, raw, backend, build(backend, known == null));
+    Current next = new Current(config, url, backend, build(backend, known == null));
     current = next;
     if (known != null) {
       close(known.registry());
@@ -152,8 +152,8 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
             "Token registrations are read from Redis {}:{} (pool size {}, max wait {} ms)",
             r.host(),
             r.port(),
-            r.poolSize(),
-            r.maxWaitMillis());
+            redisSettings.poolSize(),
+            redisSettings.poolMaxWaitMillis());
         return redisFactory.apply(r);
       }
       case Invalid i -> {
@@ -173,16 +173,12 @@ public class ConfiguredTokenRegistry implements TokenRegistry {
     }
   }
 
-  private record Raw(String url, String poolSize, String poolTimeout) {
-    static Raw of(Entry config) {
-      return new Raw(
-          config.getAttributeValue(ZimbraAttributes.EPHEMERAL_BACKEND_URL),
-          config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_SIZE),
-          config.getAttributeValue(ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT));
-    }
+  private static String url(Entry config) {
+    return config.getAttributeValue(ZimbraAttributes.EPHEMERAL_BACKEND_URL);
   }
 
-  private record Current(Entry config, Raw raw, EphemeralBackend backend, TokenRegistry registry) {}
+  private record Current(
+      Entry config, String url, EphemeralBackend backend, TokenRegistry registry) {}
 
   private static final class UnavailableTokenRegistry implements TokenRegistry {
 

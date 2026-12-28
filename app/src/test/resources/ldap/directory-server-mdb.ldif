@@ -59,9 +59,8 @@ olcAccess: {11}to attrs=zimbraId,zimbraMailDeliveryAddress,zimbraMailAlias,zim
  imeLimit,carbonioWscMessageEditTimeLimit,carbonioWscMaxGroupMembers,carbonioW
  scMaxRoomPictureSize,carbonioWscMaxAttachmentSize,carbonioWscVirtualBackgroun
  dPath,carbonioFeatureTasksEnabled,carbonioFeatureStoragesEnabled,zimbraEpheme
- ralBackendURL,zimbraSSDBResourcePoolSize,zimbraSSDBResourcePoolTimeout  by dn
- .base="uid=carbonio-user-management,cn=appaccts,cn=zimbra" read  by * +0 brea
- k
+ ralBackendURL  by dn.base="uid=carbonio-user-management,cn=appaccts,cn=zimbra
+ " read  by * +0 break
 olcLastMod: TRUE
 olcMaxDerefDepth: 15
 olcReadOnly: FALSE

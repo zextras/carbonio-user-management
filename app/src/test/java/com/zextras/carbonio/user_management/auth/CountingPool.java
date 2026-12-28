@@ -13,15 +13,17 @@ import redis.clients.jedis.JedisPool;
 class CountingPool extends JedisPool {
 
   final Redis backend;
+  final RedisSettings settings;
   final AtomicInteger borrows = new AtomicInteger();
   final AtomicInteger closes = new AtomicInteger();
 
-  CountingPool(Redis backend) {
+  CountingPool(Redis backend, RedisSettings settings) {
     super(
-        RedisTokenRegistry.poolConfig(backend),
+        RedisTokenRegistry.poolConfig(settings),
         new HostAndPort(backend.host(), backend.port()),
-        RedisTokenRegistry.clientConfig());
+        RedisTokenRegistry.clientConfig(settings));
     this.backend = backend;
+    this.settings = settings;
   }
 
   @Override

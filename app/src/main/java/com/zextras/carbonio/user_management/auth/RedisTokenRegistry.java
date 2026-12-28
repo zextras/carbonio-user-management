@@ -4,9 +4,6 @@
 
 package com.zextras.carbonio.user_management.auth;
 
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.REDIS_CONNECT_TIMEOUT_MILLIS;
-import static com.zextras.carbonio.user_management.UserManagementServiceConfig.REDIS_SOCKET_TIMEOUT_MILLIS;
-
 import com.unboundid.ldap.sdk.Entry;
 import com.zextras.carbonio.user_management.auth.EphemeralBackend.Redis;
 import com.zextras.carbonio.user_management.ldap.CachedDirectory.SessionAccount;
@@ -46,8 +43,8 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
   private final LongSupplier clock;
   private final AtomicBoolean closed = new AtomicBoolean();
 
-  RedisTokenRegistry(Redis backend) {
-    this(backend, newPool(backend));
+  RedisTokenRegistry(Redis backend, RedisSettings settings) {
+    this(backend, newPool(backend, settings));
   }
 
   RedisTokenRegistry(Redis backend, Pool<Jedis> pool) {
@@ -60,24 +57,26 @@ public final class RedisTokenRegistry implements TokenRegistry, AutoCloseable {
     this.clock = clock;
   }
 
-  static JedisPool newPool(Redis backend) {
+  static JedisPool newPool(Redis backend, RedisSettings settings) {
     return new JedisPool(
-        poolConfig(backend), new HostAndPort(backend.host(), backend.port()), clientConfig());
+        poolConfig(settings),
+        new HostAndPort(backend.host(), backend.port()),
+        clientConfig(settings));
   }
 
-  static JedisPoolConfig poolConfig(Redis backend) {
+  static JedisPoolConfig poolConfig(RedisSettings settings) {
     JedisPoolConfig config = new JedisPoolConfig();
-    config.setMaxTotal(backend.poolSize());
-    config.setMaxIdle(Math.min(config.getMaxIdle(), backend.poolSize()));
-    config.setMaxWait(Duration.ofMillis(backend.maxWaitMillis()));
+    config.setMaxTotal(settings.poolSize());
+    config.setMaxIdle(Math.min(config.getMaxIdle(), settings.poolSize()));
+    config.setMaxWait(Duration.ofMillis(settings.poolMaxWaitMillis()));
     config.setJmxEnabled(false);
     return config;
   }
 
-  static DefaultJedisClientConfig clientConfig() {
+  static DefaultJedisClientConfig clientConfig(RedisSettings settings) {
     return DefaultJedisClientConfig.builder()
-        .connectionTimeoutMillis(REDIS_CONNECT_TIMEOUT_MILLIS)
-        .socketTimeoutMillis(REDIS_SOCKET_TIMEOUT_MILLIS)
+        .connectionTimeoutMillis(settings.connectTimeoutMillis())
+        .socketTimeoutMillis(settings.responseTimeoutMillis())
         .build();
   }
 

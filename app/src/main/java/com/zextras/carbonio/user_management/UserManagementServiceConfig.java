@@ -93,6 +93,34 @@ public final class UserManagementServiceConfig {
                 + " a missing, non-numeric or non-positive value logs a warning and uses the"
                 + " default")
     public static final String LDAP_RESPONSE_TIMEOUT = "ldap.ldap-response-timeout";
+
+    @ConfigKey(
+        description =
+            "Maximum Redis connections per instance, used only when zimbraEphemeralBackendURL"
+                + " points to Redis; read once at startup, a change needs a restart; a missing,"
+                + " non-numeric or non-positive value logs a warning and uses the default")
+    public static final String REDIS_POOL_SIZE = "redis.redis-pool-size";
+
+    @ConfigKey(
+        description =
+            "Milliseconds a request waits for a free Redis connection before it fails with HTTP"
+                + " 424; read once at startup, a change needs a restart; a missing, non-numeric or"
+                + " non-positive value logs a warning and uses the default")
+    public static final String REDIS_POOL_MAX_WAIT = "redis.redis-pool-max-wait";
+
+    @ConfigKey(
+        description =
+            "Milliseconds allowed to open a Redis connection; read once at startup, a change"
+                + " needs a restart; a missing, non-numeric or non-positive value logs a warning"
+                + " and uses the default")
+    public static final String REDIS_CONNECT_TIMEOUT = "redis.redis-connect-timeout";
+
+    @ConfigKey(
+        description =
+            "Milliseconds to wait for a Redis response before the request fails with HTTP 424;"
+                + " read once at startup, a change needs a restart; a missing, non-numeric or"
+                + " non-positive value logs a warning and uses the default")
+    public static final String REDIS_RESPONSE_TIMEOUT = "redis.redis-response-timeout";
   }
 
   public static final int DEFAULT_LDAP_POOL_SIZE = 5;
@@ -106,8 +134,8 @@ public final class UserManagementServiceConfig {
   public static final int DEFAULT_REDIS_PORT = 6379;
   public static final int DEFAULT_REDIS_POOL_SIZE = 8;
   public static final long DEFAULT_REDIS_POOL_MAX_WAIT_MILLIS = 1_000;
-  public static final int REDIS_CONNECT_TIMEOUT_MILLIS = 1_000;
-  public static final int REDIS_SOCKET_TIMEOUT_MILLIS = 1_000;
+  public static final int DEFAULT_REDIS_CONNECT_TIMEOUT_MILLIS = 1_000;
+  public static final int DEFAULT_REDIS_RESPONSE_TIMEOUT_MILLIS = 1_000;
 
   public static final String AUTH_TOKEN_KEY = "ZM_AUTH_TOKEN";
 
@@ -139,8 +167,6 @@ public final class UserManagementServiceConfig {
     public static final String AUTH_TOKEN_KEY = "zimbraAuthTokenKey";
     public static final String AUTH_TOKENS = "zimbraAuthTokens";
     public static final String EPHEMERAL_BACKEND_URL = "zimbraEphemeralBackendURL";
-    public static final String SSDB_RESOURCE_POOL_SIZE = "zimbraSSDBResourcePoolSize";
-    public static final String SSDB_RESOURCE_POOL_TIMEOUT = "zimbraSSDBResourcePoolTimeout";
   }
 
   public static final class ZimbraObjectClasses {

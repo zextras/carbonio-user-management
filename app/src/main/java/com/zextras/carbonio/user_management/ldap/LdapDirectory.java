@@ -33,9 +33,7 @@ public class LdapDirectory {
           ZimbraAttributes.PUBLIC_SERVICE_HOSTNAME,
           ZimbraAttributes.PUBLIC_SERVICE_PROTOCOL,
           ZimbraAttributes.AUTH_TOKEN_KEY,
-          ZimbraAttributes.EPHEMERAL_BACKEND_URL,
-          ZimbraAttributes.SSDB_RESOURCE_POOL_SIZE,
-          ZimbraAttributes.SSDB_RESOURCE_POOL_TIMEOUT);
+          ZimbraAttributes.EPHEMERAL_BACKEND_URL);
   static final List<String> DOMAIN_ATTRIBUTES =
       List.of(
           ZimbraAttributes.ID,

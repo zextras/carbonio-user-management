@@ -81,7 +81,7 @@ class BackgroundConfigReloadTest {
             TestCacheSettings.of(TTL_SECONDS, ticker),
             ticker,
             LdapSettings.defaults());
-    registry = new ConfiguredTokenRegistry(cached, LdapSettings.defaults());
+    registry = new ConfiguredTokenRegistry(cached, RedisSettings.defaults());
     verifier = new AuthTokenVerifier(cached, clock, registry);
     cachedDirectory = cached;
     directory = new LdapUserDirectory(cached, new AccountResolver(cached), verifier, clock);
