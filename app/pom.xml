@@ -46,16 +46,29 @@ SPDX-License-Identifier: AGPL-3.0-only
       <version>${carbonio-quarkus-extensions.version}</version>
     </dependency>
 
-    <!-- Mailbox SOAP client -->
+    <!-- Attribute catalog (conf/attrs) of the mailbox -->
     <dependency>
       <groupId>com.zextras</groupId>
-      <artifactId>carbonio-mailbox-sdk</artifactId>
+      <artifactId>mailbox-attribute-manager</artifactId>
     </dependency>
 
     <!-- Cache -->
     <dependency>
       <groupId>com.github.ben-manes.caffeine</groupId>
       <artifactId>caffeine</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>com.unboundid</groupId>
+      <artifactId>unboundid-ldapsdk</artifactId>
+      <version>7.0.4</version>
+    </dependency>
+
+    <!-- Redis ephemeral store (same client and version as the mailbox) -->
+    <dependency>
+      <groupId>redis.clients</groupId>
+      <artifactId>jedis</artifactId>
+      <version>5.2.0</version>
     </dependency>
 
     <!-- OpenTelemetry -->

@@ -31,14 +31,15 @@ Overridable by `/etc/carbonio/user-management/config.properties`
 
 Overridable by `/etc/carbonio/user-management/config.properties`
 
-| Key | Default | Description |
-| --- | ------- | ----------- |
-| `carbonio.mailbox.internal.host` | `127.78.0.5` | Host of the carbonio-mailbox-internal-api upstream (sidecar) |
-| `carbonio.mailbox.internal.port` | `20001` | Port of the carbonio-mailbox-internal-api upstream (sidecar) |
-| `carbonio.service-discover.host` | `127.0.0.1` | Host of the local Consul agent |
-| `carbonio.service-discover.port` | `8500` | HTTP port of the local Consul agent |
-| `carbonio.service.host` | `127.78.0.5` | Address the HTTP server of the service binds to |
-| `carbonio.service.port` | `10000` | Port the HTTP server of the service listens on |
+| Key | Default | If not set | Description |
+| --- | ------- | ---------- | ----------- |
+| `carbonio.ldap.master-url` | *(not set)* | The main LDAP URLs are used | LDAP master URLs, space separated, used only to reload an account when an auth token is not registered on its cached copy (mailbox reloads it from the master); written at every start from the localconfig key ldap_master_url by /usr/libexec/carbonio-user-management/ldap-config |
+| `carbonio.ldap.starttls` | *(not set)* | No StartTLS on ldap:// URLs | Whether to use StartTLS on ldap:// URLs; written at every start from localconfig with the same rule mailbox uses |
+| `carbonio.ldap.url` | *(not set)* | The service does not start | LDAP server URLs, space separated; written at every start from the localconfig key ldap_url by /usr/libexec/carbonio-user-management/ldap-config |
+| `carbonio.service-discover.host` | `127.0.0.1` |  | Host of the local Consul agent |
+| `carbonio.service-discover.port` | `8500` |  | HTTP port of the local Consul agent |
+| `carbonio.service.host` | `127.78.0.5` |  | Address the HTTP server of the service binds to |
+| `carbonio.service.port` | `10000` |  | Port the HTTP server of the service listens on |
 
 ## Application Config
 
@@ -46,8 +47,21 @@ Overridable by Consul KV
 
 | Key | Default | If not set | Description |
 | --- | ------- | ---------- | ----------- |
-| `carbonio-user-management/cache/userinfo-ttl` | `43200` |  | Time to live of the cached user information, in seconds; 0 disables the cache |
-| `carbonio-user-management/cache/usermyself-ttl` | *(not set)* | Remaining validity of the token | Max time to live of the cached current-user information, in seconds, capped by the remaining validity of the token; 0 or a negative value disables the cache |
+| `carbonio-user-management/cache/max-entries` | `100000` |  | Maximum number of entries of each cache; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/cache/ttl` | `900` |  | Time to live, in seconds, of every cached value (users, COS, domains, servers, global config); a current-user entry never outlives its token; 0 or a negative value disables all caches; read once at startup, a change needs a restart; a missing or non-numeric value logs a warning and uses the default |
+| `carbonio-user-management/ldap-password` | *(not set)* | The service does not start | LDAP bind password, written by carbonio-user-management-setup |
+| `carbonio-user-management/ldap-username` | *(not set)* | The service does not start | LDAP bind DN, written by carbonio-user-management-setup |
+| `carbonio-user-management/ldap/ldap-connect-timeout` | `3000` |  | Milliseconds allowed to open an LDAP connection; read once at startup when the pool is built, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/ldap/ldap-health-check-interval` | `30000` |  | Milliseconds between two background health checks of the idle LDAP connections (a read of the root DSE, like mailbox); read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/ldap/ldap-health-check-max-response` | `30000` |  | Milliseconds the background health check waits for the root DSE before it replaces the connection; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/ldap/ldap-master-pool-size` | `1` |  | LDAP connections to the master, fixed, used only when ldap_master_url differs from ldap_url, to reload an account whose auth token is not registered on its cached copy; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/ldap/ldap-pool-max-wait` | `2000` |  | Milliseconds a request waits for a free LDAP connection before it fails with HTTP 424 without touching LDAP; read once at startup when the pool is built, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/ldap/ldap-pool-size` | `5` |  | LDAP connections per instance, fixed (initial and maximum size, the pool never opens more); read once at startup when the pool is built, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/ldap/ldap-response-timeout` | `3000` |  | Milliseconds to wait for an LDAP response; the operation is then abandoned on the server; read once at startup when the pool is built, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/redis/redis-connect-timeout` | `1000` |  | Milliseconds allowed to open a Redis connection; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/redis/redis-pool-max-wait` | `1000` |  | Milliseconds a request waits for a free Redis connection before it fails with HTTP 424; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/redis/redis-pool-size` | `8` |  | Maximum Redis connections per instance, used only when zimbraEphemeralBackendURL points to Redis; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
+| `carbonio-user-management/redis/redis-response-timeout` | `1000` |  | Milliseconds to wait for a Redis response before the request fails with HTTP 424; read once at startup, a change needs a restart; a missing, non-numeric or non-positive value logs a warning and uses the default |
 | `carbonio-user-management/server/idle-timeout` | *(not set)* | Quarkus default: 30 minutes | Idle HTTP connection timeout, in seconds |
 | `carbonio-user-management/server/max-connections` | *(not set)* | Quarkus default: no limit | Max concurrent HTTP connections accepted by the server |
 | `carbonio-user-management/server/max-threads` | *(not set)* | Quarkus default: max(8 x CPUs, 200) | Max threads of the Quarkus worker pool that runs blocking HTTP endpoints and GraphQL; service-specific pools are not affected |
