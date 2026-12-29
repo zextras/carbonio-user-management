@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Ticker;
 import com.zextras.carbonio.quarkus.extensions.bootstrap.ApplicationConfigService;
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.mailbox.client.MailboxClientException;
@@ -26,6 +27,7 @@ import com.zextras.mailbox.client.MailboxServerException;
 import com.zextras.mailbox.client.internal.AccountInfo;
 import com.zextras.mailbox.client.internal.AccountStatus;
 import com.zextras.mailbox.client.internal.MailboxInternalApiClient;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +55,8 @@ class UserServiceTest {
             internalClient,
             userInfoCache,
             userMyselfCache,
-            org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+            org.eclipse.microprofile.context.ManagedExecutor.builder().build(),
+            new UserManagementMetrics(new SimpleMeterRegistry()));
   }
 
   private UserInfo sampleUserInfo() {
@@ -275,7 +278,8 @@ class UserServiceTest {
           internalClient,
           userInfoCache,
           realCache,
-          org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+          org.eclipse.microprofile.context.ManagedExecutor.builder().build(),
+          new UserManagementMetrics(new SimpleMeterRegistry()));
     }
 
     @Test
