@@ -45,6 +45,11 @@ SPDX-License-Identifier: AGPL-3.0-only
       <artifactId>carbonio-quarkus-extensions-bootstrap</artifactId>
       <version>${carbonio-quarkus-extensions.version}</version>
     </dependency>
+    <dependency>
+      <groupId>com.zextras.carbonio.quarkus</groupId>
+      <artifactId>carbonio-quarkus-extensions-metrics</artifactId>
+      <version>${carbonio-quarkus-extensions.version}</version>
+    </dependency>
 
     <!-- Mailbox SOAP client -->
     <dependency>

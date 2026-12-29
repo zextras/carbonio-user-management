@@ -6,6 +6,10 @@ package com.zextras.carbonio.user_management.service;
 
 import com.zextras.carbonio.user_management.cache.UserInfoCache;
 import com.zextras.carbonio.user_management.cache.UserMyselfCache;
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics;
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics.CacheResult;
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics.Operation;
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics.Outcome;
 import com.zextras.carbonio.user_management.record.UserInfo;
 import com.zextras.carbonio.user_management.record.UserMyself;
 import com.zextras.mailbox.client.MailboxClientException;
@@ -14,6 +18,7 @@ import com.zextras.mailbox.client.internal.AccountInfo;
 import com.zextras.mailbox.client.internal.MailboxInternalApiClient;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +45,7 @@ public class UserService {
   private final UserInfoCache userInfoCache;
   private final UserMyselfCache userMyselfCache;
   private final ExecutorService executor;
+  private final UserManagementMetrics metrics;
 
   // Coalescing maps: prevent concurrent calls for the same key.
   private final ConcurrentHashMap<String, CompletableFuture<Optional<UserInfo>>> inflightById =
@@ -54,11 +60,13 @@ public class UserService {
       MailboxInternalApiClient internalClient,
       UserInfoCache userInfoCache,
       UserMyselfCache userMyselfCache,
-      ManagedExecutor executor) {
+      ManagedExecutor executor,
+      UserManagementMetrics metrics) {
     this.internalClient = internalClient;
     this.userInfoCache = userInfoCache;
     this.userMyselfCache = userMyselfCache;
     this.executor = executor;
+    this.metrics = metrics;
   }
 
   /**
@@ -73,13 +81,17 @@ public class UserService {
   public Optional<UserMyself> getUserMyself(String token, boolean bypassCache) {
     logger.debug("GetUserMyself requested (bypassCache={})", bypassCache);
 
-    if (!bypassCache) {
+    if (bypassCache) {
+      metrics.recordCacheLookup(Operation.MYSELF, CacheResult.BYPASS);
+    } else {
       Optional<UserMyself> cached = userMyselfCache.getByToken(token);
       if (cached.isPresent()) {
         logger.debug("GetUserMyself cache hit");
+        metrics.recordCacheLookup(Operation.MYSELF, CacheResult.HIT);
         safeWarmUserInfoCache(cached.get());
         return cached;
       }
+      metrics.recordCacheLookup(Operation.MYSELF, CacheResult.MISS);
     }
 
     // Coalesce concurrent lookups for the same token
@@ -117,7 +129,7 @@ public class UserService {
 
   private Optional<UserMyself> loadUserMyself(String token) {
     try {
-      AccountInfo info = sendWithTimeout(() -> internalClient.getMyAccountInfo(token));
+      AccountInfo info = sendWithTimeout(Operation.MYSELF, () -> internalClient.getMyAccountInfo(token));
 
       UserMyself myself = mapAccountInfoToUserMyself(info);
       if (myself.userId() == null || myself.email() == null) {
@@ -151,8 +163,10 @@ public class UserService {
 
     Optional<UserInfo> cached = userInfoCache.getByUserId(userId);
     if (cached.isPresent()) {
+      metrics.recordCacheLookup(Operation.ID, CacheResult.HIT);
       return cached;
     }
+    metrics.recordCacheLookup(Operation.ID, CacheResult.MISS);
 
     // Coalesce concurrent lookups for the same userId
     return coalesce(inflightById, userId, () -> loadUserById(userId));
@@ -160,7 +174,7 @@ public class UserService {
 
   private Optional<UserInfo> loadUserById(String userId) {
     try {
-      AccountInfo info = sendWithTimeout(() -> internalClient.getAccountInfo(userId));
+      AccountInfo info = sendWithTimeout(Operation.ID, () -> internalClient.getAccountInfo(userId));
 
       UserInfo userInfo = mapAccountInfoToUserInfo(info);
       if (userInfo.userId() == null || userInfo.email() == null) {
@@ -190,8 +204,10 @@ public class UserService {
 
     Optional<UserInfo> cached = userInfoCache.getByEmail(email);
     if (cached.isPresent()) {
+      metrics.recordCacheLookup(Operation.EMAIL, CacheResult.HIT);
       return cached;
     }
+    metrics.recordCacheLookup(Operation.EMAIL, CacheResult.MISS);
 
     // Coalesce concurrent lookups for the same email
     return coalesce(inflightByEmail, email, () -> loadUserByEmail(email));
@@ -199,7 +215,7 @@ public class UserService {
 
   private Optional<UserInfo> loadUserByEmail(String email) {
     try {
-      AccountInfo info = sendWithTimeout(() -> internalClient.getAccountByEmail(email));
+      AccountInfo info = sendWithTimeout(Operation.EMAIL, () -> internalClient.getAccountByEmail(email));
 
       UserInfo userInfo = mapAccountInfoToUserInfo(info);
       if (userInfo.userId() == null || userInfo.email() == null) {
@@ -232,7 +248,15 @@ public class UserService {
     for (String userId : uniqueIds) {
       userInfoCache
           .getByUserId(userId)
-          .ifPresentOrElse(info -> results.put(userId, info), () -> misses.add(userId));
+          .ifPresentOrElse(
+              info -> {
+                metrics.recordCacheLookup(Operation.BATCH, CacheResult.HIT);
+                results.put(userId, info);
+              },
+              () -> {
+                metrics.recordCacheLookup(Operation.BATCH, CacheResult.MISS);
+                misses.add(userId);
+              });
     }
 
     if (!misses.isEmpty()) {
@@ -240,7 +264,7 @@ public class UserService {
       boolean batchSucceeded = false;
       try {
         List<AccountInfo> batch =
-            sendWithTimeout(() -> internalClient.batchGetAccountsByIds(misses));
+            sendWithTimeout(Operation.BATCH, () -> internalClient.batchGetAccountsByIds(misses));
         for (AccountInfo info : batch) {
           UserInfo userInfo = mapAccountInfoToUserInfo(info);
           if (userInfo.userId() != null) {
@@ -380,10 +404,13 @@ public class UserService {
   }
 
   /** Executes a mailbox call with a timeout of {@link #MAILBOX_TIMEOUT_SECONDS} seconds. */
-  private <R> R sendWithTimeout(MailboxCall<R> call)
+  private <R> R sendWithTimeout(Operation operation, MailboxCall<R> call)
       throws MailboxClientException, MailboxServerException, TimeoutException {
+    long start = System.nanoTime();
+    Outcome outcome = null;
     try {
-      return CompletableFuture.supplyAsync(
+      R result =
+          CompletableFuture.supplyAsync(
               () -> {
                 try {
                   return call.call();
@@ -393,15 +420,30 @@ public class UserService {
               },
               executor)
           .get(MAILBOX_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+      outcome = Outcome.SUCCESS;
+      return result;
+    } catch (TimeoutException e) {
+      outcome = Outcome.TIMEOUT;
+      throw e;
     } catch (java.util.concurrent.ExecutionException e) {
       Throwable cause = e.getCause();
       if (cause instanceof CompletionException ce) cause = ce.getCause();
-      if (cause instanceof MailboxClientException mce) throw mce;
-      if (cause instanceof MailboxServerException mse) throw mse;
+      if (cause instanceof MailboxClientException mce) {
+        outcome = Outcome.IO_ERROR;
+        throw mce;
+      }
+      if (cause instanceof MailboxServerException mse) {
+        outcome = Outcome.REJECTED;
+        throw mse;
+      }
       throw new RuntimeException(cause);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new RuntimeException(e);
+    } finally {
+      if (outcome != null) {
+        metrics.recordMailboxCall(operation, outcome, Duration.ofNanos(System.nanoTime() - start));
+      }
     }
   }
 }

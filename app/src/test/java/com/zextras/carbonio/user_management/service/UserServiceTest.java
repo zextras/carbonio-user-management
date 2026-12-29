@@ -4,6 +4,8 @@
 
 package com.zextras.carbonio.user_management.service;
 
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -53,7 +55,8 @@ class UserServiceTest {
             internalClient,
             userInfoCache,
             userMyselfCache,
-            org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+            org.eclipse.microprofile.context.ManagedExecutor.builder().build(),
+            new UserManagementMetrics(new SimpleMeterRegistry()));
   }
 
   private UserInfo sampleUserInfo() {
@@ -275,7 +278,8 @@ class UserServiceTest {
           internalClient,
           userInfoCache,
           realCache,
-          org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+          org.eclipse.microprofile.context.ManagedExecutor.builder().build(),
+            new UserManagementMetrics(new SimpleMeterRegistry()));
     }
 
     @Test

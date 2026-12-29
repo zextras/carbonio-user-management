@@ -4,6 +4,8 @@
 
 package com.zextras.carbonio.user_management.service;
 
+import com.zextras.carbonio.user_management.metrics.UserManagementMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
@@ -34,7 +36,8 @@ class UserServiceMappingTest {
             mock(MailboxInternalApiClient.class),
             mock(UserInfoCache.class),
             mock(UserMyselfCache.class),
-            org.eclipse.microprofile.context.ManagedExecutor.builder().build());
+            org.eclipse.microprofile.context.ManagedExecutor.builder().build(),
+            new UserManagementMetrics(new SimpleMeterRegistry()));
   }
 
   private AccountInfo accountInfo(
