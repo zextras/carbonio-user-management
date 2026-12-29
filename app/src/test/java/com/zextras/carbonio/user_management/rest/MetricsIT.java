@@ -85,23 +85,62 @@ class MetricsIT extends BaseIT {
         .get("/internal/users/myself")
         .then()
         .statusCode(401);
-    given()
-        .get("/internal/users/id/" + UUID.randomUUID())
-        .then()
-        .statusCode(404);
+    given().get("/internal/users/id/" + UUID.randomUUID()).then().statusCode(404);
 
     String after = scrape();
-    assertThat(delta(before, after, "carbonio_user_management_cache_lookups_total", "myself", "result", "miss"))
+    assertThat(
+            delta(
+                before,
+                after,
+                "carbonio_user_management_cache_lookups_total",
+                "myself",
+                "result",
+                "miss"))
         .isEqualTo(2);
-    assertThat(delta(before, after, "carbonio_user_management_cache_lookups_total", "myself", "result", "hit"))
+    assertThat(
+            delta(
+                before,
+                after,
+                "carbonio_user_management_cache_lookups_total",
+                "myself",
+                "result",
+                "hit"))
         .isEqualTo(1);
-    assertThat(delta(before, after, "carbonio_user_management_cache_lookups_total", "myself", "result", "bypass"))
+    assertThat(
+            delta(
+                before,
+                after,
+                "carbonio_user_management_cache_lookups_total",
+                "myself",
+                "result",
+                "bypass"))
         .isEqualTo(1);
-    assertThat(delta(before, after, "carbonio_user_management_mailbox_calls_seconds_count", "myself", "outcome", "success"))
+    assertThat(
+            delta(
+                before,
+                after,
+                "carbonio_user_management_mailbox_calls_seconds_count",
+                "myself",
+                "outcome",
+                "success"))
         .isEqualTo(2);
-    assertThat(delta(before, after, "carbonio_user_management_mailbox_calls_seconds_count", "myself", "outcome", "rejected"))
+    assertThat(
+            delta(
+                before,
+                after,
+                "carbonio_user_management_mailbox_calls_seconds_count",
+                "myself",
+                "outcome",
+                "rejected"))
         .isEqualTo(1);
-    assertThat(delta(before, after, "carbonio_user_management_mailbox_calls_seconds_count", "id", "outcome", "rejected"))
+    assertThat(
+            delta(
+                before,
+                after,
+                "carbonio_user_management_mailbox_calls_seconds_count",
+                "id",
+                "outcome",
+                "rejected"))
         .isEqualTo(1);
     assertThat(
             value(

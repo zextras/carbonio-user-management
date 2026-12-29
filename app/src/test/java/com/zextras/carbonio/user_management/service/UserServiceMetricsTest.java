@@ -77,8 +77,7 @@ class UserServiceMetricsTest {
 
   @Test
   void mailboxAnsweringAnErrorIsRejectedAndUnreachableMailboxIsIoError() throws Exception {
-    when(internalClient.getMyAccountInfo("bad-token"))
-        .thenThrow(new MailboxServerException("401"));
+    when(internalClient.getMyAccountInfo("bad-token")).thenThrow(new MailboxServerException("401"));
     when(internalClient.getAccountByEmail("a@example.com"))
         .thenThrow(new MailboxClientException("connection refused"));
 

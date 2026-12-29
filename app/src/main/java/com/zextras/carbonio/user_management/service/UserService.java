@@ -129,7 +129,8 @@ public class UserService {
 
   private Optional<UserMyself> loadUserMyself(String token) {
     try {
-      AccountInfo info = sendWithTimeout(Operation.MYSELF, () -> internalClient.getMyAccountInfo(token));
+      AccountInfo info =
+          sendWithTimeout(Operation.MYSELF, () -> internalClient.getMyAccountInfo(token));
 
       UserMyself myself = mapAccountInfoToUserMyself(info);
       if (myself.userId() == null || myself.email() == null) {
@@ -215,7 +216,8 @@ public class UserService {
 
   private Optional<UserInfo> loadUserByEmail(String email) {
     try {
-      AccountInfo info = sendWithTimeout(Operation.EMAIL, () -> internalClient.getAccountByEmail(email));
+      AccountInfo info =
+          sendWithTimeout(Operation.EMAIL, () -> internalClient.getAccountByEmail(email));
 
       UserInfo userInfo = mapAccountInfoToUserInfo(info);
       if (userInfo.userId() == null || userInfo.email() == null) {
@@ -411,15 +413,15 @@ public class UserService {
     try {
       R result =
           CompletableFuture.supplyAsync(
-              () -> {
-                try {
-                  return call.call();
-                } catch (MailboxClientException | MailboxServerException e) {
-                  throw new CompletionException(e);
-                }
-              },
-              executor)
-          .get(MAILBOX_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                  () -> {
+                    try {
+                      return call.call();
+                    } catch (MailboxClientException | MailboxServerException e) {
+                      throw new CompletionException(e);
+                    }
+                  },
+                  executor)
+              .get(MAILBOX_TIMEOUT_SECONDS, TimeUnit.SECONDS);
       outcome = Outcome.SUCCESS;
       return result;
     } catch (TimeoutException e) {
