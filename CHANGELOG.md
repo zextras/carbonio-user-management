@@ -1,3 +1,9 @@
+## [1.5.0](https://github.com/zextras/carbonio-user-management/compare/v1.4.21...v1.5.0) (2026-12-29)
+
+### Features
+
+* [CO-5084] expose user-management metrics on /internal/metrics ([#233](https://github.com/zextras/carbonio-user-management/issues/233)) ([b29d4a9](https://github.com/zextras/carbonio-user-management/commit/b29d4a90289273cbd0debd8f9d7f40ee46beeefb))
+
 ## [1.4.21](https://github.com/zextras/carbonio-user-management/compare/v1.4.20...v1.4.21) (2026-12-28)
 
 ## [1.4.20](https://github.com/zextras/carbonio-user-management/compare/v1.4.19...v1.4.20) (2026-12-27)
