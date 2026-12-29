@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * Tests for the request coalescing behavior in UserService. Concurrent calls for the same key
@@ -72,7 +73,21 @@ class UserServiceCoalesceTest {
         null);
   }
 
+  private static boolean isParkedOnInflightFuture(Thread thread) {
+    if (thread.getState() != Thread.State.TIMED_WAITING) {
+      return false;
+    }
+    for (StackTraceElement frame : thread.getStackTrace()) {
+      if (frame.getClassName().equals(CompletableFuture.class.getName())
+          && frame.getMethodName().equals("timedGet")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Test
+  @Timeout(60)
   void concurrentGetUserByIdCallsCoalesceIntoSingleApiCall() throws Exception {
     // Cache miss
     when(userInfoCache.getByUserId("user-1")).thenReturn(Optional.empty());
@@ -99,11 +114,21 @@ class UserServiceCoalesceTest {
     assertThat(apiStarted.await(10, TimeUnit.SECONDS)).isTrue();
 
     // Launch second call — should coalesce with the first
-    CompletableFuture<Optional<UserInfo>> call2 =
-        CompletableFuture.supplyAsync(() -> userService.getUserById("user-1"));
+    CompletableFuture<Optional<UserInfo>> call2 = new CompletableFuture<>();
+    Thread secondCaller =
+        new Thread(
+            () -> {
+              try {
+                call2.complete(userService.getUserById("user-1"));
+              } catch (Throwable t) {
+                call2.completeExceptionally(t);
+              }
+            });
+    secondCaller.start();
 
-    // Give call2 time to reach coalesce and find existing inflight future
-    Thread.sleep(200);
+    while (!isParkedOnInflightFuture(secondCaller)) {
+      Thread.onSpinWait();
+    }
 
     // Release API
     apiProceed.countDown();
