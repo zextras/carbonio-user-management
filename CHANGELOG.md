@@ -1,3 +1,5 @@
+## [1.5.1](https://github.com/zextras/carbonio-user-management/compare/v1.5.0...v1.5.1) (2027-01-01)
+
 ## [1.5.0](https://github.com/zextras/carbonio-user-management/compare/v1.4.21...v1.5.0) (2026-12-29)
 
 ### Features
